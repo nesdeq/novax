@@ -5,12 +5,17 @@ the codec rails idle in low power mode during suspend, and dither the
 8 bit panel. The motor values and the button GPIOs match the vendor's
 device tree for this board.
 
+Declare the headphone jack's ground switch as normally closed: without
+it a plug was never detected. Run the touchscreen's bus at 400 kHz with
+block reads; at 100 kHz and byte by byte it delivered about 28 updates
+per second.
+
 Remove the two PM8010 regulators, which this board does not have, and
 leave the compute DSP off. Give the USB and DisplayPort PHY the power
 domain that its aux clock is in.
 ---
 diff --git a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
-index d1e9ea4..24f4747 100644
+index d1e9ea4..7dab818 100644
 --- a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
 +++ b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
 @@ -5,6 +5,7 @@
@@ -59,7 +64,21 @@ index d1e9ea4..24f4747 100644
  };
  
  &i2c0 {
-@@ -239,6 +265,11 @@
+@@ -211,7 +237,7 @@
+ };
+ 
+ &i2c_hub_3 {
+-	clock-frequency = <100000>;
++	clock-frequency = <400000>;
+ 	status = "okay";
+ 
+ 	touchscreen@38 {
+@@ -234,11 +260,14 @@
+ 
+ 		touchscreen-size-x = <1280>;
+ 		touchscreen-size-y = <960>;
+-
+-		no-regmap-bulk-read;
  	};
  };
  
@@ -71,7 +90,7 @@ index d1e9ea4..24f4747 100644
  &mdss_dsi0 {
  	vdda-supply = <&vreg_l3e_1p2>;
  	status = "okay";
-@@ -260,6 +291,7 @@
+@@ -260,6 +289,7 @@
  		reset-gpios = <&tlmm 133 GPIO_ACTIVE_LOW>;
  
  		rotation = <0>;
@@ -79,7 +98,7 @@ index d1e9ea4..24f4747 100644
  
  		port {
  			panel0_in: endpoint {
-@@ -279,12 +311,41 @@
+@@ -279,12 +309,41 @@
  	status = "okay";
  };
  
@@ -121,7 +140,7 @@ index d1e9ea4..24f4747 100644
  &spk_amp_l {
  	firmware-name = "qcom/sm8550/retroidpocket/rpnova/aw883xx_acf.bin";
  };
-@@ -293,3 +354,32 @@
+@@ -293,3 +352,37 @@
  	firmware-name = "qcom/sm8550/retroidpocket/rpnova/aw883xx_acf.bin";
  };
  
@@ -152,5 +171,10 @@ index d1e9ea4..24f4747 100644
 +		regulator-on-in-suspend;
 +		regulator-mode = <RPMH_REGULATOR_MODE_LPM>;
 +	};
++};
++
++/* The headphone jack's ground switch is closed while nothing is plugged in */
++&wcd938x {
++	qcom,ground-jack-type-normally-closed;
 +};
 +

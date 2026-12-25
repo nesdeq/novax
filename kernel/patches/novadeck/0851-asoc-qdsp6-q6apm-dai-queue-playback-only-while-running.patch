@@ -1,0 +1,30 @@
+From: gennro <3684917+gennro@users.noreply.github.com>
+Subject: [PATCH] ASoC: qdsp6: q6apm-dai: queue playback buffers only while the stream runs
+
+SYNC_PTR calls the ack callback in every state. After a stop, prepare
+sets queue_ptr back to 0 while appl_ptr still holds the position of the
+whole stream, so the next ack queued every period that was ever played.
+Queue only between prepare and stop.
+
+Reduced from NovaDeck's patch 0851: prepare already resets queue_ptr
+here, and the 64 bit boundary never wraps.
+---
+diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
+index 29dc077..77a37a5 100644
+--- a/sound/soc/qcom/qdsp6/q6apm-dai.c
++++ b/sound/soc/qcom/qdsp6/q6apm-dai.c
+@@ -456,8 +456,12 @@ static int q6apm_dai_ack(struct snd_soc_component *component, struct snd_pcm_sub
+ 	struct q6apm_dai_rtd *prtd = runtime->private_data;
+ 	int i, ret = 0, avail_periods;
+ 
+-	/* SYNC_PTR can get here before prepare has allocated fragments */
+-	if (!prtd->graph || prtd->state == Q6APM_STREAM_IDLE)
++	/*
++	 * SYNC_PTR gets here in any state. Before prepare there are no
++	 * fragments; after a stop queue_ptr is 0 but appl_ptr is not, and the
++	 * loop below would queue every period ever played.
++	 */
++	if (!prtd->graph || prtd->state != Q6APM_STREAM_RUNNING)
+ 		return 0;
+ 
+ 	if (q6apm_is_graph_in_push_pull_mode(prtd->graph))
