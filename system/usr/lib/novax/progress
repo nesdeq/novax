@@ -4,9 +4,7 @@ set -euo pipefail
 exec >/dev/tty1
 
 text=$1
-read -r rows columns < <(stty -F /dev/tty1 size)
-width=$((columns / 2))
-block=$((width / 8))
+size=
 percent=
 tick=0
 
@@ -19,10 +17,18 @@ cells() { # COUNT CHARACTER
 	printf %s "${cells// /$2}"
 }
 
-printf '\e[2J'
-center $((rows / 2 - 1)) ${#text}
-printf %s "$text"
 while read -rt 0.1 number || (($? > 128)); do
+	# The console gets the size of the screen only after the first output
+	now=$(stty -F /dev/tty1 size)
+	if [[ $now != "$size" ]]; then
+		size=$now
+		read -r rows columns <<< "$size"
+		width=$((columns / 2))
+		block=$((width / 8))
+		printf '\e[2J'
+		center $((rows / 2 - 1)) ${#text}
+		printf %s "$text"
+	fi
 	((${number:-0} <= ${percent:-0})) || percent=$((number < 100 ? number : 100))
 	if [[ $percent ]]; then
 		start=0 length=$((width * percent / 100))
