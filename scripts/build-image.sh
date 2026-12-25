@@ -49,7 +49,7 @@ VERSION_ID=$version
 PRETTY_NAME="novax $version"
 EOF
 
-"$enter" systemd-sysusers --root="$target"
+"$enter" env SOURCE_DATE_EPOCH="$time" systemd-sysusers --root="$target"
 mkdir -p usr/lib/locale
 "$enter" localedef --prefix="$target" --inputfile=en_US --charmap=UTF-8 en_US.UTF-8
 "$enter" env ROOT="$target" env-update
@@ -68,6 +68,8 @@ find var -type f ! -name '.keep*' | while read -r file; do
 done
 rm -rf var/*
 : >etc/.updated
+# systemd never starts with a clock older than this file, and mkfs.erofs gives it the time of the commit.
+: >usr/lib/clock-epoch
 
 rm -rf "$root/var/tmp/image"
 mkdir "$root/var/tmp/image"
