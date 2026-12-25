@@ -4,7 +4,7 @@ EAPI=8
 
 inherit toolchain-funcs
 
-DESCRIPTION="What Steam's ARM client needs in its process: libXrandr and the processor's real name"
+DESCRIPTION="What Steam's ARM client needs in its process: libXrandr, the processor's name and the button letters"
 S="${WORKDIR}"
 
 LICENSE="GPL-2"

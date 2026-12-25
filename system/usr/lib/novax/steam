@@ -36,7 +36,7 @@ export FUSERMOUNT_PROG=/run/host/usr/bin/fusermount3
 # Compatibility tools start with these instead of Steam's own
 export SYSTEM_PATH=$PATH SYSTEM_LD_LIBRARY_PATH=
 export LD_LIBRARY_PATH=$steam/steamrtarm64:$steam/lib/aarch64-linux-gnu
-# Steam looks up functions of libXrandr without loading it, and cannot name the processor. This library does both.
+# Steam looks up functions of libXrandr without loading it, and knows neither the processor nor the button letters
 export LD_PRELOAD=/usr/lib64/libsteam-preload.so
 
 # Steam loads some of its modules relative to this directory
