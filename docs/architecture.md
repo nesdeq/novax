@@ -153,6 +153,7 @@ Mesa (Turnip Vulkan, Freedreno OpenGL), gamescope, PipeWire, InputPlumber, Mango
 
 - systemd starts gamescope with Steam in gaming mode (Big Picture) at boot. This is the only graphical session: no desktop environment and no display manager is installed.
 - Our Proton build is offered in Steam next to Valve's, per game or as the default. Nothing presets it, because it needs a runtime from Valve that Steam has to install first.
+- SDL 2, SDL 3 and PulseAudio's client library are installed for native games from outside of Steam. SDL 2 is the version that runs on SDL 3.
 - Android games run in Lepton, which Steam installs. The system adds what Lepton expects from it:
   - Mesa and Fossilize for Android, built by the package `lepton-guest`
   - Steam's virtual controllers, passed into the container by Podman's own configuration
