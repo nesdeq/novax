@@ -1,0 +1,19 @@
+base: template:_images/debian-13
+vmType: vz
+arch: aarch64
+cpus: 8
+memory: 12GiB
+disk: 100GiB
+containerd:
+  system: false
+  user: false
+provision:
+- mode: system
+  script: |
+    #!/bin/bash
+    set -eux -o pipefail
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends \
+      arch-install-scripts ca-certificates crun curl dosfstools e2fsprogs erofs-utils gdisk git gnupg \
+      libatomic1 libgtk2.0-0t64 mtools podman python3 rsync systemd-container unzip xvfb xz-utils

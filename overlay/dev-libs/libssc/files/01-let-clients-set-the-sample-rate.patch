@@ -1,0 +1,53 @@
+From: suckbluefrog <suckbluefrog@proton.me>
+Subject: [PATCH] sensor: Let clients set the sample rate
+
+Discovery keeps the first rate the sensor advertises, 20 Hz on the QMI8658.
+Motion controls need more, and the sensor supports it.
+---
+diff --git a/libssc.map b/libssc.map
+index d5a2ee2..d08043c 100644
+--- a/libssc.map
++++ b/libssc.map
+@@ -63,6 +63,7 @@ LIBSSC_0.4.0 {
+ 		ssc_sensor_close;
+ 		ssc_sensor_close_finish;
+ 		ssc_sensor_close_sync;
++		ssc_sensor_set_sample_rate;
+ 		ssc_sensor_get_type;
+ 		ssc_sensor_accelerometer_get_type;
+ 		ssc_sensor_compass_get_type;
+diff --git a/src/libssc-sensor.c b/src/libssc-sensor.c
+index 2cf686f..d68ca57 100644
+--- a/src/libssc-sensor.c
++++ b/src/libssc-sensor.c
+@@ -266,6 +266,18 @@ ssc_sensor_open (SSCSensor *self, GCancellable *cancellable, GAsyncReadyCallback
+ 	SSC_SENSOR_GET_CLASS (self)->open (self, cancellable, callback, user_data);
+ }
+ 
++void
++ssc_sensor_set_sample_rate (SSCSensor *self, gfloat sample_rate)
++{
++	SSCSensorPrivate *priv = NULL;
++
++	g_return_if_fail (SSC_IS_SENSOR (self));
++	g_return_if_fail (sample_rate > 0.0f);
++
++	priv = ssc_sensor_get_instance_private (self);
++	priv->sample_rate = sample_rate;
++}
++
+ /*****************************************************************************/
+ 
+ static void
+diff --git a/src/libssc-sensor.h b/src/libssc-sensor.h
+index 698be9c..b5ef49b 100644
+--- a/src/libssc-sensor.h
++++ b/src/libssc-sensor.h
+@@ -54,6 +54,7 @@ void		 ssc_sensor_new (gchar *data_type, GCancellable *cancellable, GAsyncReadyC
+ SSCSensor 	*ssc_sensor_new_finish (GAsyncResult *result, GError **error);
+ void		 ssc_sensor_open (SSCSensor *self, GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data);
+ gboolean	 ssc_sensor_open_finish (SSCSensor *self, GAsyncResult *result, GError **error);
++void		 ssc_sensor_set_sample_rate (SSCSensor *self, gfloat sample_rate);
+ void		 ssc_sensor_close (SSCSensor *self, GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data);
+ gboolean	 ssc_sensor_close_finish (SSCSensor *self, GAsyncResult *result, GError **error);
+ 

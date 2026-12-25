@@ -1,0 +1,18 @@
+# The first match wins, so nothing starts that is not listed here
+enable NetworkManager.service
+enable NetworkManager-dispatcher.service
+enable bluetooth.service
+enable dbus-broker.service
+enable fstrim.timer
+enable inputplumber.service
+enable inputplumber-suspend.service
+enable novax-session.service
+enable reboot.target
+enable rtkit-daemon.service
+enable scx.service
+enable sshd.service
+enable steamos-manager.service
+enable systemd-timesyncd.service
+enable udisks2.service
+enable upower.service
+disable *

@@ -1,0 +1,3 @@
+#!/bin/bash
+# Steam lists the update channels with -l and asks for the current one with -c.
+[[ ${1-} != -[lc] ]] || echo stable

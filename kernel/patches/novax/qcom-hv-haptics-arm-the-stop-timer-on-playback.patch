@@ -1,0 +1,60 @@
+Subject: [PATCH] input: qcom-hv-haptics: arm the stop timer on playback
+
+A constant effect plays until the driver stops it. The stop timer
+started with the upload, before the wait for the boost converter, which
+takes up to 20 ms. For a shorter effect the timer fired before playback
+began and nothing stopped the motor afterwards.
+
+Start it with playback. Also check whether loading the effect worked
+before playing it, and drop a debug register read that logged an error
+on every start and stop.
+---
+diff --git a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-haptics.c
+index da5fb2fbe..29781f1fc 100644
+--- a/drivers/input/misc/qcom-hv-haptics.c
++++ b/drivers/input/misc/qcom-hv-haptics.c
+@@ -2128,9 +2128,6 @@ static int haptics_enable_play(struct haptics_chip *chip, bool en)
+ 		goto restore;
+ 	}
+ 
+-	haptics_read(chip, chip->hbst_addr_base, 0x09, &val, 1);
+-	dev_err(chip->dev, "haptics_enable_play, 0xf209=0x%x\n", val);
+-
+ 	if (!en) {
+ 		haptics_wait_brake_complete(chip);
+ 
+@@ -3280,8 +3277,8 @@ static int haptics_upload_effect(struct input_dev *dev,
+ 		amplitude = tmp / 0x7fff;
+ 		dev_dbg(chip->dev, "upload constant effect, length = %dms, amplitude = %#x\n",
+ 				length_ms, amplitude);
+-		schedule_delayed_work(&chip->stop_work, msecs_to_jiffies(length_ms));
+-		haptics_load_constant_effect(chip, amplitude);
++		chip->play.length_us = length_ms * USEC_PER_MSEC;
++		rc = haptics_load_constant_effect(chip, amplitude);
+ 		if (rc < 0) {
+ 			dev_err(chip->dev, "set direct play failed, rc=%d\n",
+ 					rc);
+@@ -3369,6 +3366,7 @@ static int haptics_upload_effect(struct input_dev *dev,
+ static int haptics_playback(struct input_dev *dev, int effect_id, int val)
+ {
+ 	struct haptics_chip *chip = input_get_drvdata(dev);
++	int rc;
+ 
+ 	dev_dbg(chip->dev, "playback val = %d\n", val);
+ 	if (!!val && !chip->chip_is_playing) {
+@@ -3380,7 +3378,14 @@ static int haptics_playback(struct input_dev *dev, int effect_id, int val)
+ 		if (chip->config.measure_lra_impedance && chip->visense_enabled)
+ 			chip->pattern_start_time = ktime_get_boottime();
+ 
+-		return haptics_enable_play(chip, true);
++		rc = haptics_enable_play(chip, true);
++		if (rc < 0)
++			return rc;
++
++		/* Direct play does not end on its own */
++		if (chip->play.pattern_src == DIRECT_PLAY)
++			schedule_delayed_work(&chip->stop_work,
++					usecs_to_jiffies(chip->play.length_us));
+ 	}
+ 
+ 	return 0;

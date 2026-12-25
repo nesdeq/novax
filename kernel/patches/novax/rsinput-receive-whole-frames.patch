@@ -1,0 +1,190 @@
+Subject: [PATCH] Input: rsinput: receive whole frames
+
+serdev gives no framing guarantee: a callback may carry part of a frame
+or several frames, and more bytes than the driver's buffer holds. The
+driver dropped the rest of a split frame and every oversized batch, which
+loses input and can leave the gamepad dead after resume until a callback
+happens to start on a frame boundary.
+
+Keep the incomplete tail and append to it, accept only what fits so that
+the serial core offers the rest again, and match the whole header. After
+a checksum error continue with the next byte, so a frame with a damaged
+length does not take the good ones behind it along.
+
+Open the port after the client operations are set: the serdev core calls
+through them as soon as the first byte arrives.
+
+Based on the Armada patches "input: rsinput: reassemble UART frames
+instead of dropping them" and "input: rsinput: accept large UART batches
+without dropping reports".
+---
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+index 00c465365..4cc467654 100644
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -60,6 +60,7 @@ struct rsinput_driver {
+     struct gpio_desc *enable_gpio;
+     struct gpio_desc *reset_gpio;
+     uint8_t rx_buf[1024];
++    size_t rx_len;
+     uint8_t sequence_number;
+     bool resuming;
+     ktime_t resume_time;
+@@ -237,73 +238,67 @@ static void handle_cmd_status(struct rsinput_driver *drv, const uint8_t *data, s
+     }
+ }
+ 
+-static void rsinput_process_data(struct rsinput_driver *drv, const uint8_t *data, size_t len) {
+-    while (len >= MCU_PKT_SIZE_MIN) {
+-        if (data[0] != FRAME_HEAD_1) {
+-            data++;
+-            len--;
++/* Returns the bytes consumed; what is left is an incomplete frame. */
++static size_t rsinput_process_data(struct rsinput_driver *drv, const uint8_t *data, size_t len) {
++    size_t pos = 0;
++
++    while (len - pos >= MCU_PKT_SIZE_MIN) {
++        const uint8_t *frame = data + pos;
++
++        if (frame[0] != FRAME_HEAD_1 || frame[1] != FRAME_HEAD_2 ||
++            frame[2] != FRAME_HEAD_3 || frame[3] != FRAME_HEAD_4) {
++            pos++;
+             continue;
+         }
+ 
+-        uint16_t payload_length = data[FRAME_POS_LEN_L] | (data[FRAME_POS_LEN_H] << 8);
++        uint16_t payload_length = frame[FRAME_POS_LEN_L] | (frame[FRAME_POS_LEN_H] << 8);
+         size_t frame_length = MCU_PKT_SIZE_MIN + payload_length;
+ 
+-        if (len < frame_length) {
+-            return;
++        if (frame_length > sizeof(drv->rx_buf)) {
++            pos++;
++            continue;
+         }
+ 
+-        uint8_t received_checksum = data[frame_length - 1];
+-        uint8_t computed_checksum = compute_checksum(data, frame_length);
+-        if (computed_checksum != received_checksum) {
+-            data += frame_length;
+-            len -= frame_length;
++        if (len - pos < frame_length)
++            break;
++
++        if (compute_checksum(frame, frame_length) != frame[frame_length - 1]) {
++            dev_dbg_ratelimited(&drv->serdev->dev, "Checksum mismatch\n");
++            pos++;
+             continue;
+         }
+ 
+-        switch (data[FRAME_POS_CMD]) {
++        switch (frame[FRAME_POS_CMD]) {
+             case CMD_COMMOD:
+-                handle_cmd_commod(drv, data, payload_length);
++                handle_cmd_commod(drv, frame, payload_length);
+                 break;
+             case CMD_STATUS:
+-                handle_cmd_status(drv, data, payload_length);
++                handle_cmd_status(drv, frame, payload_length);
+                 break;
+             default:
+-                dev_warn(&drv->serdev->dev, "Unhandled command: 0x%02X\n", data[FRAME_POS_CMD]);
++                dev_warn(&drv->serdev->dev, "Unhandled command: 0x%02X\n", frame[FRAME_POS_CMD]);
+                 break;
+         }
+ 
+-        data += frame_length;
+-        len -= frame_length;
++        pos += frame_length;
+     }
+ 
+-    if (len > 0) {
+-        dev_warn(&drv->serdev->dev, "Trailing bytes after processing: %zu\n", len);
+-    }
++    return pos;
+ }
+ 
+ static size_t rsinput_rx(struct serdev_device *serdev, const u8 *data, size_t count) {
+     struct rsinput_driver *drv = serdev_device_get_drvdata(serdev);
++    size_t consumed;
+ 
+-    if (!drv || !data || count == 0) {
+-        dev_dbg_ratelimited(&serdev->dev, "Invalid RX data\n");
+-        goto error;
+-    }
++    /* The serial core offers the bytes that are not accepted here again. */
++    count = min(count, sizeof(drv->rx_buf) - drv->rx_len);
++    memcpy(drv->rx_buf + drv->rx_len, data, count);
++    drv->rx_len += count;
+ 
+-    if (count > sizeof(drv->rx_buf)) {
+-        dev_dbg_ratelimited(&serdev->dev, "RX buffer overflow\n");
+-        goto error;
+-    }
++    consumed = rsinput_process_data(drv, drv->rx_buf, drv->rx_len);
++    drv->rx_len -= consumed;
++    memmove(drv->rx_buf, drv->rx_buf + consumed, drv->rx_len);
+ 
+-    if (count < MCU_PKT_SIZE_MIN) {
+-        dev_dbg_ratelimited(&serdev->dev, "Frame too short for checksum validation\n");
+-        goto error;
+-    }
+-
+-    memcpy(drv->rx_buf, data, count);
+-
+-    rsinput_process_data(drv, drv->rx_buf, count);
+-
+-error:
+     return count;
+ }
+ 
+@@ -384,20 +379,10 @@ static int rsinput_probe(struct serdev_device *serdev) {
+ 
+     msleep(50);
+ 
+-    error = serdev_device_open(serdev);
+-    if (error)
+-        return dev_err_probe(&serdev->dev, error, "Unable to open UART device\n");
+-
+     drv->serdev = serdev;
+     drv->sequence_number = 0;
+-    
+-    serdev_device_set_drvdata(serdev, drv);
+ 
+-    error = serdev_device_set_baudrate(serdev, 115200);
+-    if (error < 0)
+-        return dev_err_probe(&serdev->dev, error, "Failed to set up host baud rate\n");
+-
+-    serdev_device_set_flow_control(serdev, false);
++    serdev_device_set_drvdata(serdev, drv);
+ 
+     drv->input = devm_input_allocate_device(&serdev->dev);
+     if (!drv->input)
+@@ -446,6 +431,18 @@ static int rsinput_probe(struct serdev_device *serdev) {
+ 
+     serdev_device_set_client_ops(serdev, &rsinput_rx_ops);
+ 
++    error = serdev_device_open(serdev);
++    if (error)
++        return dev_err_probe(&serdev->dev, error, "Unable to open UART device\n");
++
++    error = serdev_device_set_baudrate(serdev, 115200);
++    if (error < 0) {
++        serdev_device_close(serdev);
++        return dev_err_probe(&serdev->dev, error, "Failed to set up host baud rate\n");
++    }
++
++    serdev_device_set_flow_control(serdev, false);
++
+     error = rsinput_init_commands(drv);
+     if (error < 0) {
+         serdev_device_close(serdev);
+@@ -495,6 +492,8 @@ static int rsinput_resume(struct device *dev)
+ 
+     msleep(50);
+ 
++    drv->rx_len = 0;
++
+     error = serdev_device_open(serdev);
+     if (error)
+         return dev_err_probe(dev, error, "Failed to reopen UART on resume\n");

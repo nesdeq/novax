@@ -1,0 +1,14 @@
+ACTION=="remove", GOTO="novax_end"
+
+# Keeps the system responsive while a game downloads to the card
+SUBSYSTEM=="block", KERNEL=="mmcblk[0-9]", ATTR{queue/scheduler}="bfq"
+
+# Android's internal storage: hidden, so nothing offers to format it
+SUBSYSTEM=="block", KERNELS=="1d84000.ufshc", ENV{UDISKS_IGNORE}="1"
+
+SUBSYSTEM=="platform", KERNEL=="a600000.usb", ATTR{power/control}="auto"
+
+# Steam's virtual controllers: containers.conf.d/novax.conf passes this directory to Android games
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="28de", ATTRS{id/product}=="11ff", SYMLINK+="input/steam/%k"
+
+LABEL="novax_end"

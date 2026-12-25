@@ -1,0 +1,10 @@
+# The first match wins, so nothing starts that is not listed here
+enable dbus-broker.service
+enable novax-power-button.service
+enable pipewire.socket
+enable pipewire-pulse.socket
+enable steamos-manager.service
+enable systemd-tmpfiles-clean.timer
+enable systemd-tmpfiles-setup.service
+enable wireplumber.service
+disable *

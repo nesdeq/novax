@@ -1,0 +1,155 @@
+# Applied top to bottom on Linux 7.4. The reason for each patch follows its name.
+# retroid/  github.com/RetroidPocket/linux, branch retroidpocket/v7.3, 2209a42da1a8
+# armada/   Armada packages/kernel/patches, f76cd9dff17f
+# pocknix/  github.com/shuuri-labs/pocknix-os, kernel/{common,sm8550}/patches, a5855786cc8c
+# novax/    ports and fixes made for this tree
+
+# Retroid Pocket Nova
+retroid/01-b547718c9.patch  # The panel shows garbage without it: command mode never merges the two halves of a line
+retroid/02-f3f22547d.patch  # One mixer is enough for the panel, which leaves the others to a DisplayPort monitor
+retroid/03-9bfe85be2.patch  # Binding of the panel
+retroid/04-32d07e207.patch  # Driver of the panel
+retroid/05-89c5462ce.patch  # Binding of the gamepad
+retroid/06-f3f77b293.patch  # Driver of the gamepad
+retroid/07-bd348531e.patch  # Vendor name for the stick LED binding
+retroid/08-bf6134674.patch  # Binding of the stick LEDs
+retroid/09-6f134d5c8.patch  # Driver of the stick LEDs
+retroid/10-39c47b722.patch  # Touch reads fail in bulk on this I2C controller
+retroid/11-76ff3d0cf.patch  # Speakers stay silent if their amplifiers start before the audio clock
+retroid/12-40c2dd935.patch  # The internal microphones use the last SoundWire port, which was refused
+retroid/13-26ce1faa1.patch  # Powers up the internal microphones
+retroid/14-ca800f8cd.patch  # Wi-Fi keeps its interrupts after a firmware restart
+retroid/15-f23d44355.patch  # Wi-Fi recovers if the firmware restarts while it starts
+retroid/16-5c301a42f.patch  # Crash after a failed Wi-Fi recovery
+retroid/17-ecda60ed1.patch  # Crash on the second Wi-Fi recovery
+retroid/18-1877d7230.patch  # Crash when Wi-Fi statistics are read during a recovery
+retroid/19-57ee84b83.patch  # Device tree shared with the Retroid Pocket 6
+retroid/20-45c6db42e.patch  # Device tree of the Nova
+
+# Display and GPU
+armada/0002-qcom-dispcc-sm8550-Fix-disp_cc_mdss_mdp_clk_src.patch  # The display clock could not switch its source while that was off
+armada/0004-drm-msm-a6xx-Enable-IFPC-on-Adreno-740.patch  # The GPU powers down between frames
+armada/0010-msm-resource-cleanup.patch  # One failed mode change blocked display hardware until reboot
+armada/0048-drm-msm-dsi-reparent-byte-pixel-src-to-xo-on-disable.patch  # Panel clocks stay on a running source when the panel is off
+armada/0049-drm-msm-dpu-panel-opt-in-8bpc-dither.patch  # No visible steps in dark gradients on the 8 bit panel
+armada/0068-drm-msm-dpu-lutdma-dspp-igc-gamut.patch  # Color correction in the display hardware instead of the GPU
+armada/0069-dt-bindings-display-msm-dpu-lutdma-reg.patch  # Binding for 0068
+armada/0070-arm64-dts-qcom-dpu-lutdma-reg.patch  # Device tree for 0068
+armada/0076-drm-msm-dpu-expose-abgr-xbgr-2101010-on-planes.patch  # Games with 10 bit images reach the screen without a copy
+armada/0078-drm-msm-dpu-fix-vblank-timestamps-on-command-mode-panels.patch  # gamescope paces frames by these times, which were wrong on this kind of panel
+armada/0108-drm-msm-dpu-send-the-flip-event-after-the-vblank-irq.patch  # Correct frame times on a DisplayPort monitor
+armada/0620-drm-msm-a6xx-hfi-irq-clears-only-the-cm3-fault.patch  # Lost answers of the GPU's management unit led to hangs
+armada/0621-drm-msm-a6xx-bound-the-gmu-wait-for-a-fault-devcoredump.patch  # GPU recovery could wait for itself forever
+armada/0622-drm-msm-a6xx-mask-the-hfi-interrupt-before-booting-the-gmu.patch  # Closes the remaining window of the problem in 0620
+armada/1115-drm-msm-a6xx-mask-unhandled-rbbm-interrupts.patch  # A GPU error could flood one core with interrupts and freeze the device
+armada/0626-drm-msm-dp-mask-link-interrupts-while-link-clocks-are-off.patch  # Unplugging DisplayPort could freeze the device
+armada/0505-msm_gem-lock-before-put_iova_spaces.patch  # Two threads that free the same GPU buffer corrupted its list
+armada/0120-20250728_konradybcio_gpu_cc_power_requirements_reality_check.patch  # Names the power supplies that the GPU's clock controller needs
+pocknix/1124-drm-msm-dpu-keep-the-dspps-while-the-crtc-is-enabled.patch  # Changing colors no longer restarts the panel, which could freeze the picture
+
+# x86 emulation and input
+armada/0504-Enable-64-bit-processes-to-use-compat-input-syscalls.patch  # FEX needs it for controllers in 32 bit games
+armada/0505-arm64-emulate-unaligned-atomics.patch  # x86 allows unaligned atomic access, ARM does not: handled in the kernel instead of slowly in FEX
+armada/0505a-arm64-unaligned-atomics-cover-the-load128-store-exclusive.patch  # 0505 killed games on shared read-only memory
+armada/1008-HID-uhid-read-the-output-queue-under-qlock.patch  # Steam lost the virtual controller until reboot
+
+# Rumble
+armada/1000-input-misc-qcom-hv-haptics-sm8750.patch  # Driver of the vibration motor
+armada/1001-input-qcom-haptics-update-assign-str.patch  # Makes 1000 compile
+armada/1001-haptics-driver-support-periodic-sine-and-fixes.patch  # Accepts the effect type and strength changes that games send
+armada/1004-input-haptics-stop-zero-amplitude-immediately.patch  # Removes a tap five seconds after rumble
+
+# USB-C
+armada/0627-phy-qcom-qmp-combo-leave-the-USB-PCS-alone-in-DP-only-mode.patch  # USB works again after sleep with a monitor connected
+armada/0628-phy-qcom-qmp-combo-dont-disable-the-pipe-clock-when-USB-power-on-fails.patch  # One failed USB start switched a shared clock off
+armada/0629-usb-dwc3-qcom-check-for-hcd-in-dwc3_qcom_read_usb2_speed.patch  # Crash on sleep after a failed USB start
+armada/0632-usb-dwc3-tell-xHCI-that-it-lost-its-state-when-the-core-is-powered-off.patch  # USB devices survive sleep
+armada/0517-usb-typec-mux-dont-swallow-EPROBE_DEFER.patch  # A random value in memory could hide the DisplayPort switch
+pocknix/1096-usb-typec-ucsi-clear-USB-role.patch  # A charger without data kept USB powered during sleep
+pocknix/1154-usb-dwc3-qcom-defer-VBUS-override-update-during-system-suspend.patch  # Unplugging USB during sleep could reset the device
+
+# SoC, power and suspend
+armada/0569-soc-qcom-smp2p-reset-inbound-state-only-on-restart.patch  # The gyro caused false interrupts several times a second
+armada/0504-mailbox-qcom-ipcc-mask-summary-irq-for-suspend-to-ram.patch  # Battery messages stopped the device from falling asleep
+armada/0204-thermal-qcom-tsens-mask-lower-threshold-irqs-across-suspend.patch  # Cooling down stopped the device from falling asleep
+armada/0573-nvmem-qcom-spmi-sdam-register-the-whole-register-range.patch  # The clock did not start
+armada/0512-PCI-qcom-skip-L23-ready-poll-on-SM8550.patch  # The device froze on the way to sleep
+armada/0522-PCI-host-common-let-only-endpoints-veto-d3cold.patch  # The Wi-Fi's PCIe controller turns off during sleep
+armada/0523-regulator-qcom-rpmh-add-suspend-state-support.patch  # Voltage regulators can save power during sleep
+armada/0524-regulator-core-apply-mem-state-for-s2idle.patch  # Same for the sleep state that is used here
+armada/0525-regulator-core-log-missing-suspend-configuration-at-debug.patch  # Without it 0523 logs a line for every regulator at each sleep
+armada/0526-regulator-apply-state-mem-in-s2idle-only-for-opted-in-drivers.patch  # Limits 0524 to this regulator driver
+armada/0122-interconnect__qcom__sm8550__Enable_QoS_configuration.patch  # Memory priorities for display, GPU and CPU
+armada/0901-power-supply-qcom-battmgr-fix-charge-unit.patch  # Steam gets the battery's capacity
+armada/0902-power-supply-qcom-battmgr-expose-charge-now.patch  # Steam can estimate the remaining time
+armada/0903-power-supply-qcom-battmgr-expose-the-charge-current-limit.patch  # Playing on the charger without charging the battery
+armada/0904-power-supply-qcom-battmgr-report-charge-threshold-set-failures.patch  # A charge limit that the firmware refuses is reported
+pocknix/1019-thermal-qcom-tsens-skip-sm8550-uplow-wake-irq.patch  # Small temperature changes woke the device
+pocknix/1061-of-property-honor-iommu-cells-in-iommu-map-devlinks.patch  # The Wi-Fi's PCIe controller waited for unrelated devices
+pocknix/1080-input-pm8941-pwrkey-do-not-report-the-wake-press.patch  # The press that wakes the device sent it back to sleep
+
+# Internal storage: unused, but its driver runs because the partitions are visible
+pocknix/1001-scsi-ufs-qcom-balance-irq-on-host-reset-error.patch  # A failed reset left the interrupt off
+pocknix/1007-scsi-ufs-qcom-propagate-hibern8-exit-failure-clk-scale.patch  # A failed clock change was reported as success
+pocknix/1008-scsi-ufs-qcom-auto-hibern8-clk-gating-collision.patch  # Two idle mechanisms disturbed each other
+pocknix/1010-scsi-ufs-qcom-keep-mphy-powered-on-hibern8-park.patch  # The link lost its calibration when idle
+
+# Wi-Fi and Bluetooth
+armada/1020-wifi-ath12k-send-the-computed-scan-priority-to-the-f.patch  # Reconnecting after sleep takes 1 second instead of 4 to 8
+armada/1021-wifi-ath12k-convert-scan-timeout-to-wiphy-delayed-work.patch  # Deadlock when Wi-Fi is turned off during a scan
+armada/0501-ROCKNIX-fix-wifi-and-bt-mac.patch  # Fixed addresses, made from the chip's serial number
+pocknix/1138-wifi-ath12k-send-station-power-save-changes-to-firmware.patch  # The profiles' Wi-Fi power saving had no effect
+pocknix/1139-wifi-ath12k-dont-count-a-vdev-restart-as-a-started-vdev.patch  # Wi-Fi stalled for seconds after the access point changed its bandwidth
+
+# Video decoding
+armada/1030-media-iris-send-the-stream-POC-type.patch  # Some H.264 streams restarted the decoder endlessly
+armada/1031-media-iris-stop-AV1-tier-overwriting-HEVC-tier.patch  # Same for HEVC High tier
+armada/1032-media-iris-count-CABAC-cost-in-the-decoder-VSP-clock.patch  # The clock was too low for high bit rates
+armada/1033-media-iris-add-decoder-display-delay-controls.patch  # Lets a streaming client ask for low delay
+armada/1034-media-iris-decode-in-stage-1-for-decode-order.patch  # Lower delay for 1033
+armada/1035-media-iris-run-decode-order-sessions-at-the-highest-clock.patch  # Lower delay for 1033
+armada/1036-media-iris-only-rescale-decoder-power-on-bitstream-queue.patch  # Memory clock no longer jumps with every frame
+armada/1037-media-iris-decode-in-stage-1-at-the-top-clock-by-default.patch  # Low delay for Steam Remote Play, which does not ask for it
+armada/1370-media-iris-a-resolution-change-last-buffer-is-not-an-error.patch  # Steam Remote Play restarted the decoder at every frame
+armada/1038-media-iris-allow-larger-capture-buffer-pools-on-HFI-gen2.patch  # Needed by the VA-API driver
+armada/1040-media-iris-preserve-timestamps-on-error-buffers.patch  # Needed by the VA-API driver
+armada/1041-media-iris-recycle-decoder-buffers-for-non-display-pictures.patch  # AV1 lost pictures
+armada/1043-media-iris-do-not-power-up-on-open-once-initialized.patch  # Listing video devices no longer powers the decoder
+armada/1044-media-v4l2-mem2mem-cancel-the-job-work-on-release.patch  # Use of freed memory when a player is killed
+
+# Audio
+armada/0623-arm64-dts-qcom-sm8550-sm8650-add-the-ADSP-FastRPC-remote-heap.patch  # The gyro's program on the audio DSP needs this memory
+armada/0064-ASoC-wcd-mbhc-clear-stale-jack-report-on-mechanical-removal.patch  # Speakers could stay silent after headphones were unplugged
+armada/0200-ASoC-wcd938x-add-DMIC-DAPM-inputs.patch  # Completes the path of the internal microphones
+armada/0304-ASoC-wcd938x-treat-failed-zdet-ramp-as-floating.patch  # A failed measurement made headphones mono
+armada/0083-ASoC-wcd-clsh-run-the-class-H-start-up-only-once.patch  # Headphones distorted at high volume
+armada/0084-ASoC-wcd-common-skip-the-interrupt-loop-without-a-regmap.patch  # Crash in the headphone codec after sleep
+armada/0528-ASoC-qcom-sc8280xp-suspend-the-card-and-its-streams.patch  # Open sound streams were not stopped for sleep
+armada/0529-ASoC-qdsp6-q6apm-fail-the-graph-open-when-the-DSP-rejects-it.patch  # A refused stream was treated as open
+armada/0533-soc-qcom-apr-publish-the-GPR-callback-before-client-probe.patch  # The sound card sometimes missed an answer at boot
+armada/0534-ASoC-qdsp6-q6apm-ask-for-the-spf-state-again-until-the-dsp-answers.patch  # Sound came up 5 seconds late if the DSP was not ready
+armada/0563-ASoC-codecs-lpass-macro-force-runtime-suspend-across-system-sleep.patch  # Audio hardware turns off during sleep
+armada/0080-ASoC-codecs-lpass-tx-macro-track-every-active-decimator.patch  # Two microphones in one recording were counted wrong
+armada/0564-soundwire-qcom-force-runtime-suspend-across-system-sleep.patch  # Same as 0563 for the audio bus
+armada/0570-soundwire-qcom-skip-the-clock-stop-handshake-for-the-pmic-haptics-port.patch  # Speakers popped and waking took longer
+armada/0090-soundwire-qcom-wait-for-the-link-to-stop-before-gating-the-clock.patch  # Headphones could stay silent after a pause
+armada/0091-soundwire-qcom-restart-the-enumeration-when-it-fails.patch  # Recovers from what 0090 does not prevent
+pocknix/0006-add-hw_params-callback-function-to-drm_connector_hdmi_audio_ops.patch  # DisplayPort sound did not start
+
+# Ports and fixes for this tree
+novax/0077b-drm-msm-dpu-return-einval-when-no-sspp-is-free.patch  # gamescope retried a layout that cannot fit in every frame
+novax/rsinput-receive-whole-frames.patch  # The gamepad driver lost input that arrived in pieces
+novax/1003-input-haptics-fix-rumble-bridge-atomic-sleep.patch  # Rumble slept where the kernel does not allow it
+novax/0566-clk-qcom-gcc-sm8550-let-the-pcie-gdscs-collapse-in-suspend.patch  # PCIe and memory save power during sleep
+novax/qcom-hv-haptics-arm-the-stop-timer-on-playback.patch  # A short effect never ended
+novax/qcom-hv-haptics-name-an-unknown-status.patch  # Compiler warning in 1000
+novax/aw88166-add-a-device-tree-match-table.patch  # Loads the driver of the speaker amplifiers
+novax/rsinput-rumble-through-the-pmic-haptics.patch  # Connects the gamepad with the vibration motor
+novax/0530-ASoC-qdsp6-release-AudioReach-graphs-across-system-suspend.patch  # An open sound stream kept the audio DSP awake during sleep
+novax/0085-ASoC-qcom-sc8280xp-restart-SoundWire-streams-across-system-suspend.patch  # Headphones sounded thin after sleep
+novax/rpnova-describe-the-remaining-hardware.patch  # Vibration motor, back buttons and full DisplayPort speed
+novax/rust-allow-btf-with-lto.patch  # LAVD needs BTF, Android games need Rust Binder, and LTO excluded the combination
+novax/arm64-name-the-unused-atomic-parameters.patch  # Compiler warnings in 0505
+novax/1130-drm-msm-dpu-keep-a-plane-on-its-sspp-while-it-fits.patch  # Moving a layer to other hardware could freeze the picture
+novax/1063-input-rsinput-report-at-250-hz.patch  # Lower input delay, and small stick movements count
+novax/1009-input-rsinput-wait-until-the-controller-answers.patch  # The gamepad could start in the wrong mode after sleep

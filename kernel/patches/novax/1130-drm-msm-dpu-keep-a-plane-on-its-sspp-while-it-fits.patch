@@ -1,0 +1,191 @@
+Subject: [PATCH] drm/msm/dpu: keep a plane on its current SSPP while it fits
+
+The resource manager hands out the first SSPP that fits on every commit,
+so a running plane moves as soon as a lower-numbered pipe becomes free.
+On a command-mode CRTC the first frame after such a move can stay
+incomplete, and every later commit then runs into the kickoff timeout
+until the CRTC is disabled.
+
+Try the plane's current SSPP first and search only if it does not fit or
+is taken.
+
+Port of the pocknix patch "drm/msm/dpu: keep a plane on its current SSPP
+while it fits" by theodotdot. As there, the inline rotation capability is
+tested as the bit number that it is.
+---
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+index 8b520c2f5..28d4405a7 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_plane.c
+@@ -1216,7 +1216,9 @@ static int dpu_plane_assign_resource_in_stage(struct dpu_sw_pipe *pipe,
+ 					      struct drm_plane_state *plane_state,
+ 					      struct dpu_global_state *global_state,
+ 					      struct drm_crtc *crtc,
+-					      struct dpu_rm_sspp_requirements *reqs)
++					      struct dpu_rm_sspp_requirements *reqs,
++					      struct dpu_hw_sspp *pref,
++					      struct dpu_hw_sspp *r_pref)
+ {
+ 	struct drm_plane *plane = plane_state->plane;
+ 	struct dpu_kms *dpu_kms = _dpu_plane_get_kms(plane);
+@@ -1226,7 +1228,7 @@ static int dpu_plane_assign_resource_in_stage(struct dpu_sw_pipe *pipe,
+ 	if (drm_rect_width(&pipe_cfg->src_rect) == 0)
+ 		return 0;
+ 
+-	pipe->sspp = dpu_rm_reserve_sspp(&dpu_kms->rm, global_state, crtc, reqs);
++	pipe->sspp = dpu_rm_reserve_sspp(&dpu_kms->rm, global_state, crtc, reqs, pref);
+ 	if (!pipe->sspp)
+ 		return -EINVAL;
+ 	pipe->multirect_index = DPU_SSPP_RECT_SOLO;
+@@ -1241,7 +1243,7 @@ static int dpu_plane_assign_resource_in_stage(struct dpu_sw_pipe *pipe,
+ 					      dpu_kms->catalog->caps->max_linewidth))
+ 		return 0;
+ 
+-	r_pipe->sspp = dpu_rm_reserve_sspp(&dpu_kms->rm, global_state, crtc, reqs);
++	r_pipe->sspp = dpu_rm_reserve_sspp(&dpu_kms->rm, global_state, crtc, reqs, r_pref);
+ 	if (!r_pipe->sspp)
+ 		return -EINVAL;
+ 	r_pipe->multirect_index = DPU_SSPP_RECT_SOLO;
+@@ -1261,12 +1263,21 @@ static int dpu_plane_virtual_assign_resources(struct drm_crtc *crtc,
+ 	struct dpu_kms *dpu_kms = _dpu_plane_get_kms(plane);
+ 	struct dpu_rm_sspp_requirements reqs;
+ 	struct dpu_plane_state *pstate, *prev_adjacent_pstate[STAGES_PER_PLANE];
++	struct dpu_hw_sspp *pref[PIPES_PER_PLANE] = {};
++	struct drm_plane_state *old_plane_state;
+ 	struct dpu_sw_pipe *pipe;
+ 	struct dpu_sw_pipe_cfg *pipe_cfg;
+ 	const struct msm_format *fmt;
+ 	int i, ret;
+ 
+ 	pstate = to_dpu_plane_state(plane_state);
++
++	old_plane_state = drm_atomic_get_old_plane_state(state, plane);
++	if (old_plane_state && old_plane_state->visible &&
++	    old_plane_state->crtc == plane_state->crtc)
++		for (i = 0; i < PIPES_PER_PLANE; i++)
++			pref[i] = to_dpu_plane_state(old_plane_state)->pipe[i].sspp;
++
+ 	for (i = 0; i < STAGES_PER_PLANE; i++)
+ 		prev_adjacent_pstate[i] = prev_adjacent_plane_state[i] ?
+ 			to_dpu_plane_state(prev_adjacent_plane_state[i]) : NULL;
+@@ -1303,7 +1314,9 @@ static int dpu_plane_virtual_assign_resources(struct drm_crtc *crtc,
+ 		ret = dpu_plane_assign_resource_in_stage(pipe, pipe_cfg,
+ 							 plane_state,
+ 							 global_state,
+-							 crtc, &reqs);
++							 crtc, &reqs,
++							 pref[i * PIPES_PER_STAGE],
++							 pref[i * PIPES_PER_STAGE + 1]);
+ 		if (ret)
+ 			return ret;
+ 	}
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c
+index 7e77d88f8..7dfedccf1 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.c
+@@ -785,6 +785,29 @@ int dpu_rm_reserve(
+ 	return ret;
+ }
+ 
++static bool dpu_rm_sspp_usable(struct dpu_global_state *global_state,
++			       struct dpu_rm_sspp_requirements *reqs,
++			       struct dpu_hw_sspp *hw_sspp)
++{
++	if (global_state->sspp_to_crtc_id[hw_sspp->idx - SSPP_NONE])
++		return false;
++
++	if (reqs->scale && !hw_sspp->cap->sblk->scaler_blk.len)
++		return false;
++
++	// TODO: QSEED2 and RGB scalers are not yet supported
++	if (reqs->scale && !hw_sspp->ops.setup_scaler)
++		return false;
++
++	if (reqs->yuv && !hw_sspp->cap->sblk->csc_blk.len)
++		return false;
++
++	if (reqs->rot90 && !test_bit(DPU_SSPP_INLINE_ROTATION, &hw_sspp->cap->features))
++		return false;
++
++	return true;
++}
++
+ static struct dpu_hw_sspp *dpu_rm_try_sspp(struct dpu_rm *rm,
+ 					   struct dpu_global_state *global_state,
+ 					   struct drm_crtc *crtc,
+@@ -796,33 +819,19 @@ static struct dpu_hw_sspp *dpu_rm_try_sspp(struct dpu_rm *rm,
+ 	int i;
+ 
+ 	for (i = 0; i < ARRAY_SIZE(rm->hw_sspp); i++) {
+-		if (!rm->hw_sspp[i])
+-			continue;
+-
+-		if (global_state->sspp_to_crtc_id[i])
+-			continue;
+-
+ 		hw_sspp = rm->hw_sspp[i];
+-
+-		if (hw_sspp->cap->type != type)
++		if (!hw_sspp)
+ 			continue;
+ 
+-		if (reqs->scale && !hw_sspp->cap->sblk->scaler_blk.len)
+-			continue;
+-
+-		// TODO: QSEED2 and RGB scalers are not yet supported
+-		if (reqs->scale && !hw_sspp->ops.setup_scaler)
+-			continue;
+-
+-		if (reqs->yuv && !hw_sspp->cap->sblk->csc_blk.len)
++		if (hw_sspp->cap->type != type)
+ 			continue;
+ 
+-		if (reqs->rot90 && !(hw_sspp->cap->features & DPU_SSPP_INLINE_ROTATION))
++		if (!dpu_rm_sspp_usable(global_state, reqs, hw_sspp))
+ 			continue;
+ 
+ 		global_state->sspp_to_crtc_id[i] = crtc_id;
+ 
+-		return rm->hw_sspp[i];
++		return hw_sspp;
+ 	}
+ 
+ 	return NULL;
+@@ -834,14 +843,22 @@ static struct dpu_hw_sspp *dpu_rm_try_sspp(struct dpu_rm *rm,
+  * @global_state: private global state
+  * @crtc: DRM CRTC handle
+  * @reqs: SSPP required features
++ * @pref: SSPP the plane currently uses, preferred if it still fits
+  */
+ struct dpu_hw_sspp *dpu_rm_reserve_sspp(struct dpu_rm *rm,
+ 					struct dpu_global_state *global_state,
+ 					struct drm_crtc *crtc,
+-					struct dpu_rm_sspp_requirements *reqs)
++					struct dpu_rm_sspp_requirements *reqs,
++					struct dpu_hw_sspp *pref)
+ {
+ 	struct dpu_hw_sspp *hw_sspp = NULL;
+ 
++	/* The first frame after a move may never complete on a command-mode CTL */
++	if (pref && dpu_rm_sspp_usable(global_state, reqs, pref)) {
++		global_state->sspp_to_crtc_id[pref->idx - SSPP_NONE] = crtc->base.id;
++		return pref;
++	}
++
+ 	if (!reqs->scale && !reqs->yuv)
+ 		hw_sspp = dpu_rm_try_sspp(rm, global_state, crtc, reqs, SSPP_TYPE_DMA);
+ 	if (!hw_sspp && !reqs->yuv)
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h
+index ccd64404f..0457fe5d5 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_rm.h
+@@ -83,7 +83,8 @@ void dpu_rm_release(struct dpu_global_state *global_state,
+ struct dpu_hw_sspp *dpu_rm_reserve_sspp(struct dpu_rm *rm,
+ 					struct dpu_global_state *global_state,
+ 					struct drm_crtc *crtc,
+-					struct dpu_rm_sspp_requirements *reqs);
++					struct dpu_rm_sspp_requirements *reqs,
++					struct dpu_hw_sspp *pref);
+ 
+ void dpu_rm_release_all_sspp(struct dpu_global_state *global_state,
+ 			     struct drm_crtc *crtc);

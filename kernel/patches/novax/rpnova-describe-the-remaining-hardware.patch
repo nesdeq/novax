@@ -1,0 +1,130 @@
+Subject: [PATCH] arm64: dts: qcom: rpnova: describe the remaining hardware
+
+Add the vibration motor, the two back buttons and DisplayPort HBR3, let
+the codec rails idle in low power mode during suspend, and dither the
+8 bit panel. The motor values and the button GPIOs match the vendor's
+device tree for this board.
+---
+diff --git a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
+index d1e9ea435..b5204c3ad 100644
+--- a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
++++ b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
+@@ -5,6 +5,7 @@
+ 
+ /dts-v1/;
+ 
++#include <dt-bindings/input/qcom,hv-haptics.h>
+ #include "qcs8550-retroidpocket-common.dtsi"
+ 
+ / {
+@@ -58,12 +59,31 @@ vdd_ts_1v8: vdd-ts-1v8-regulator {
+ 	};
+ };
+ 
++&{/gpio-keys} {
++	pinctrl-0 = <&volume_up_n>, <&paddle_keys_default>;
++
++	key-paddle-left {
++		label = "Back Paddle Left";
++		debounce-interval = <15>;
++		gpios = <&tlmm 57 GPIO_ACTIVE_LOW>;
++		linux,code = <BTN_Z>;
++	};
++
++	key-paddle-right {
++		label = "Back Paddle Right";
++		debounce-interval = <15>;
++		gpios = <&tlmm 58 GPIO_ACTIVE_LOW>;
++		linux,code = <BTN_C>;
++	};
++};
++
+ &gamepad {
+ 	axis-range = <1024>;
+ 	invert-x;
+ 	invert-y;
+ 	trigger-left-deadzone = <100>;
+ 	trigger-right-deadzone = <100>;
++	rumble-haptics;
+ };
+ 
+ &i2c0 {
+@@ -239,6 +259,11 @@ touchscreen@38 {
+ 	};
+ };
+ 
++/* Without link-frequencies the DP driver stops at HBR2 */
++&mdss_dp0_out {
++	link-frequencies = /bits/ 64 <1620000000 2700000000 5400000000 8100000000>;
++};
++
+ &mdss_dsi0 {
+ 	vdda-supply = <&vreg_l3e_1p2>;
+ 	status = "okay";
+@@ -260,6 +285,7 @@ panel@0 {
+ 		reset-gpios = <&tlmm 133 GPIO_ACTIVE_LOW>;
+ 
+ 		rotation = <0>;
++		armada,dpu-8bpc-dither;
+ 
+ 		port {
+ 			panel0_in: endpoint {
+@@ -279,6 +305,30 @@ &mdss_dsi0_phy {
+ 	status = "okay";
+ };
+ 
++&pm8550b {
++	haptics@f000 {
++		compatible = "qcom,hv-haptics";
++		reg = <0xf000>, <0xf100>, <0xf200>;
++		interrupts = <0x7 0xf0 0x1 IRQ_TYPE_EDGE_RISING>;
++		interrupt-names = "fifo-empty";
++		nvmem = <&pmk8550_sdam_46>;
++		nvmem-names = "hap_cfg_sdam";
++		qcom,vmax-mv = <1300>;
++		qcom,brake-mode = <BRAKE_CLOSE_LOOP>;
++		qcom,brake-pattern = /bits/ 8 <0xff 0x3f 0x1f>;
++		qcom,lra-period-us = <5880>;
++		qcom,drv-sig-shape = <WF_SINE>;
++		qcom,brake-sig-shape = <WF_SINE>;
++	};
++};
++
++&pmk8550 {
++	pmk8550_sdam_46: nvram@9d00 {
++		compatible = "qcom,spmi-sdam";
++		reg = <0x9d00>;
++	};
++};
++
+ &remoteproc_adsp {
+ 	firmware-name = "qcom/sm8550/retroidpocket/rpnova/adsp.mbn",
+ 			"qcom/sm8550/retroidpocket/rpnova/adsp_dtb.mbn";
+@@ -293,3 +343,27 @@ &spk_amp_r {
+ 	firmware-name = "qcom/sm8550/retroidpocket/rpnova/aw883xx_acf.bin";
+ };
+ 
++&tlmm {
++	paddle_keys_default: paddle-keys-default-state {
++		pins = "gpio57", "gpio58";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-pull-up;
++	};
++};
++
++/* The codec holds these rails through suspend */
++&vreg_bob1 {
++	regulator-state-mem {
++		regulator-on-in-suspend;
++		regulator-mode = <RPMH_REGULATOR_MODE_LPM>;
++	};
++};
++
++&vreg_l15b_1p8 {
++	regulator-state-mem {
++		regulator-on-in-suspend;
++		regulator-mode = <RPMH_REGULATOR_MODE_LPM>;
++	};
++};
++

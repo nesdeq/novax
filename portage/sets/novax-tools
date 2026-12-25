@@ -1,0 +1,14 @@
+dev-build/cmake
+dev-build/meson
+dev-build/ninja
+dev-lang/rust
+dev-util/bindgen
+dev-util/bpftool
+dev-util/pahole
+dev-vcs/git
+llvm-core/clang
+llvm-core/lld
+llvm-core/llvm
+sys-apps/dtc
+sys-devel/bc
+sys-fs/erofs-utils

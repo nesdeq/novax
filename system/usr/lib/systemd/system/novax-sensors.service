@@ -1,0 +1,9 @@
+[Unit]
+Description=File server for the motion sensors behind the audio DSP
+
+# No restart: the sensor process cannot attach twice in one DSP boot.
+[Service]
+RuntimeDirectory=novax-sensors
+# The DSP parses its settings again if a file is newer than 1970, and tar keeps that date.
+ExecStartPre=/usr/bin/tar -xf /usr/lib/firmware/qcom/sm8550/retroidpocket/rpnova/sensors.tar.gz -C %t/novax-sensors
+ExecStart=/usr/bin/hexagonrpcd -f /dev/fastrpc-adsp -d adsp -s -R %t/novax-sensors

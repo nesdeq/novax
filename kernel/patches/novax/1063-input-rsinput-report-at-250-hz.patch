@@ -1,0 +1,27 @@
+Subject: [PATCH] Input: rsinput: report at 250 Hz with a finer change threshold
+
+The controller reported the sticks every 9 ms and only after a change of
+40 counts, about 3% of the axis range, so small movements were lost.
+
+The threshold of 6 is the step of the firmware's 7-bit values. The period
+byte is the value plus 2 ms, so 2 means 4 ms; shorter periods are
+unreliable.
+
+Port of the pocknix patch "input: rsinput: report at 250 Hz with a finer
+change threshold" by diogotr7.
+---
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+index be0fd6c96..afcb90ae5 100644
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -143,8 +143,8 @@ static int rsinput_init_commands(struct rsinput_driver *drv) {
+     uint8_t mcu_params[] = {
+         DATA_COMMOD_SET_PAR, 
+         0x01,
+-        0x00, 0x00, 0x00, 0x28,
+-        0x00, 0x00, 0x00, 0x07
++        0x00, 0x00, 0x00, 0x06, /* change threshold */
++        0x00, 0x00, 0x00, 0x02  /* report period in ms, minus 2 */
+     };
+     error = rsinput_send_command(drv, CMD_COMMOD, mcu_params, sizeof(mcu_params));
+     if (error < 0) {

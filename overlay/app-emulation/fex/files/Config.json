@@ -1,0 +1,6 @@
+{
+  "Config": {
+    "RootFS": "/usr/share/guestos/fex-mesa",
+    "X87ReducedPrecision": "1"
+  }
+}

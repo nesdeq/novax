@@ -1,0 +1,17 @@
+Subject: [PATCH] input: qcom-hv-haptics: name an unknown status
+
+Clang warns that the name for the trace event stays uninitialized for a
+status outside the enum.
+---
+diff --git a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-haptics.c
+--- a/drivers/input/misc/qcom-hv-haptics.c
++++ b/drivers/input/misc/qcom-hv-haptics.c
+@@ -1175,7 +1175,7 @@ static int haptics_get_status_data(struct haptics_chip *chip,
+ 		"RNAT_RCAL_INT",
+ 		"BRAKE_CAL_SCALAR",
+ 	};
+-	const char *name;
++	const char *name = "UNKNOWN";
+
+ 	mod_sel_val[0] = sel & 0xff;
+ 	mod_sel_val[1] = (sel >> 8) & 0xff;

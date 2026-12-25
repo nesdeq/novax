@@ -1,0 +1,123 @@
+Subject: [PATCH] power: Start a unit with each custom profile
+
+A custom profile only covers CPU and GPU frequencies. Naming a systemd unit
+lets the device set everything else that belongs to a profile.
+---
+diff --git a/steamos-manager/src/hardware.rs b/steamos-manager/src/hardware.rs
+index 4bc7301..18a0b9e 100644
+--- a/steamos-manager/src/hardware.rs
++++ b/steamos-manager/src/hardware.rs
+@@ -130,6 +130,8 @@ pub(crate) struct CustomPerformanceProfile {
+     pub cpufreq: Vec<CpuFreqRange>,
+     #[serde(default)]
+     pub gpu_performance_level: Option<String>,
++    #[serde(default)]
++    pub unit: Option<String>,
+ }
+ 
+ #[derive(Clone, Deserialize, Debug)]
+diff --git a/steamos-manager/src/power.rs b/steamos-manager/src/power.rs
+index a5f4594..2fb163b 100644
+--- a/steamos-manager/src/power.rs
++++ b/steamos-manager/src/power.rs
+@@ -939,6 +939,12 @@ impl PlatformProfileDriver for CustomPlatformProfileDriver {
+                 self.saved_gpu_performance_level = None;
+             }
+         }
++        if let Some(unit) = &profile_info.unit {
++            SystemdUnit::new(&system_connection().await?, unit)
++                .await?
++                .restart(JobMode::Replace)
++                .await?;
++        }
+         self.current_profile = Some(profile.to_string());
+         Ok(())
+     }
+@@ -1241,12 +1247,14 @@ pub(crate) mod test {
+     use tokio::time::sleep;
+     use zbus::{fdo, interface};
+ 
++    use crate::daemon::set_root;
+     use crate::gpu::test::setup_devfreq_powersave;
+     use crate::gpu::{DevfreqPerformanceLevel, GpuPerformanceLevel};
+     use crate::hardware::{
+         BatteryChargeLimitConfig, DeviceConfig, FanSpeedConfig, FirmwareAttributeConfig,
+         PerformanceProfileConfig, RangeConfig, TdpLimitConfig,
+     };
++    use crate::systemd::test::{MockManager, MockUnit};
+     use crate::testing::Connections;
+     use crate::{enum_on_off, enum_roundtrip, testing};
+ 
+@@ -2441,6 +2449,7 @@ pub(crate) mod test {
+                         CustomPerformanceProfile {
+                             cpufreq: Vec::new(),
+                             gpu_performance_level: None,
++                            unit: None,
+                         },
+                     ),
+                     (
+@@ -2448,6 +2457,7 @@ pub(crate) mod test {
+                         CustomPerformanceProfile {
+                             cpufreq: Vec::new(),
+                             gpu_performance_level: Some(String::from("powersave")),
++                            unit: None,
+                         },
+                     ),
+                 ]),
+@@ -2561,4 +2571,56 @@ pub(crate) mod test {
+             "Performance"
+         );
+     }
++
++    #[tokio::test]
++    async fn test_custom_profile_unit() {
++        let mut h = testing::start();
++        set_root(true);
++
++        let connection = h.new_dbus().await.expect("new_dbus");
++        h.populate_connections(Connections::System).await.unwrap();
++        connection
++            .request_name("org.freedesktop.systemd1")
++            .await
++            .expect("request_name");
++        let object_server = connection.object_server();
++        object_server
++            .at("/org/freedesktop/systemd1", MockManager::default())
++            .await
++            .expect("at");
++        let unit_path = "/org/freedesktop/systemd1/unit/profile_40Performance_2eservice";
++        object_server
++            .at(unit_path, MockUnit::default())
++            .await
++            .expect("at");
++        let unit = object_server
++            .interface::<_, MockUnit>(unit_path)
++            .await
++            .unwrap();
++
++        let profile = |unit: Option<&str>| CustomPerformanceProfile {
++            cpufreq: Vec::new(),
++            gpu_performance_level: None,
++            unit: unit.map(String::from),
++        };
++        let profiles = HashMap::from_iter([
++            (String::from("Balanced"), profile(None)),
++            (
++                String::from("Performance"),
++                profile(Some("profile@Performance.service")),
++            ),
++            (String::from("Missing"), profile(Some("missing.service"))),
++        ]);
++        let mut driver =
++            CustomPlatformProfileDriver::new(&profiles, Some(String::from("Balanced")))
++                .await
++                .unwrap();
++        assert_eq!(unit.get().await.active, "");
++
++        driver.set_platform_profile("Performance").await.unwrap();
++        assert_eq!(unit.get().await.active, "active");
++
++        assert!(driver.set_platform_profile("Missing").await.is_err());
++        assert_eq!(driver.get_platform_profile().await.unwrap(), "Performance");
++    }
+ }

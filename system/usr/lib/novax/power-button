@@ -1,0 +1,26 @@
+#!/bin/bash
+# power-button: tells Steam about short and long presses of the power button.
+set -euo pipefail
+
+client=$HOME/.local/share/Steam/steamrtarm64
+long_press=1
+
+press() { # short|long
+	LD_LIBRARY_PATH=$client "$client/steam" -ifrunning "steam://$1powerpress" || true
+}
+
+for name in /sys/class/input/event*/device/name; do
+	[[ $(<"$name") != *pwrkey* ]] || device=$(basename "${name%/device/name}")
+done
+
+exec 3< <(evtest "/dev/input/$device" | grep --line-buffered '(KEY_POWER), value')
+while read -r -u 3 event; do
+	[[ $event == *"value 1" ]] || continue
+	status=0
+	read -r -u 3 -t "$long_press" || status=$?
+	if ((status == 0)); then
+		press short
+	elif ((status > 128)); then
+		press long
+	fi
+done

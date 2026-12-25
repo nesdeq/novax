@@ -1,0 +1,26 @@
+Subject: [PATCH] battery: read Qualcomm's battery
+
+The driver calls it qcom-battmgr-bat. pocknix's patch scales its power_now down
+by ten, so the power is calculated from current and voltage instead.
+---
+diff --git a/src/battery.cpp b/src/battery.cpp
+--- a/src/battery.cpp
++++ b/src/battery.cpp
+@@ -13,7 +13,7 @@ void BatteryStats::numBattery() {
+     fs::path path("/sys/class/power_supply/");
+     for (auto& p : fs::directory_iterator(path)) {
+         string fileName = p.path().filename();
+-        if (fileName.find("BAT") != std::string::npos) {
++        if (fileName.find("BAT") != std::string::npos || fileName == "qcom-battmgr-bat") {
+             battPath[batteryCount] = p.path();
+             batteryCount += 1;
+         }
+@@ -112,7 +112,7 @@ float BatteryStats::getPower() {
+         }
+
+         // Prefer power_now (µW) when available.
+-        if (fs::exists(power_now)) {
++        if (fs::exists(power_now) && syspath.find("qcom-battmgr") == std::string::npos) {
+             std::ifstream input(power_now);
+             std::string line;
+             if (std::getline(input, line)) {

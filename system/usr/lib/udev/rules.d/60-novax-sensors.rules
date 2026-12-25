@@ -1,0 +1,2 @@
+# The sensor process only comes up if its file server attaches soon after the DSP boots
+ACTION!="remove", SUBSYSTEM=="misc", KERNEL=="fastrpc-adsp", TAG+="systemd", ENV{SYSTEMD_WANTS}+="novax-sensors.service"

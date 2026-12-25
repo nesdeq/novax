@@ -1,0 +1,58 @@
+Subject: [PATCH] meson: Build only the library and ssccli
+
+The mock server, the tests and the GObject bindings have no option to turn
+them off.
+---
+diff --git a/meson.build b/meson.build
+index cd186ad..4e7af5b 100644
+--- a/meson.build
++++ b/meson.build
+@@ -101,7 +101,5 @@ sources = files()
+ headers = files()
+ map_source = files('libssc.map')
+ 
+-subdir('mocking')
+ subdir('data')
+ subdir('src')
+-subdir('tests')
+diff --git a/src/meson.build b/src/meson.build
+index 5ea1dff..14dab72 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -81,8 +81,6 @@ ssccli = executable(
+   install: true,
+ )
+ 
+-ns = 'SSC'
+-
+ pkg.generate(
+   libraries: libssc,
+   version: libssc_version,
+@@ -91,27 +89,3 @@ pkg.generate(
+   subdirs: libssc_glib_include_subdir,
+   requires: ['glib-2.0', 'gobject-2.0', 'gio-2.0', 'qmi-glib'],
+ )
+-
+-if dependency('gobject-introspection-1.0', required: false).found()
+-  gnome = import('gnome')
+-
+-  gir_files = gnome.generate_gir(libssc,
+-    includes: ['GLib-2.0', 'GObject-2.0', 'Gio-2.0', 'Qmi-1.0'],
+-    sources: [headers, sources],
+-    namespace: ns,
+-    symbol_prefix: 'ssc',
+-    nsversion: so_version,
+-    export_packages: 'libssc-0',
+-    header: 'libssc.h',
+-    install: true,
+-  )
+-
+-  if find_program('vapigen', required: false).found()
+-    gnome.generate_vapi(
+-      'libssc',
+-      packages: ['gobject-2.0', 'glib-2.0', 'gio-2.0'],
+-      sources: gir_files.get(0),
+-      install: true,
+-    )
+-  endif
+-endif

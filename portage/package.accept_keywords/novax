@@ -1,0 +1,10 @@
+app-misc/evtest ~arm64
+dev-libs/wayland-protocols ~arm64
+games-util/game-device-udev-rules ~arm64
+gui-wm/gamescope **
+media-libs/glfw ~arm64
+media-libs/libdisplay-info ~arm64
+media-libs/mesa ~arm64
+sys-apps/zram-generator ~arm64
+sys-kernel/linux-firmware ~arm64
+x11-libs/libdrm ~arm64

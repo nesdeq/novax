@@ -1,0 +1,54 @@
+Subject: [PATCH] arm64: name the unused parameters of the atomic helpers
+
+Clang warns that unnamed parameters in a definition are a C23 extension.
+---
+diff --git a/arch/arm64/kernel/unaligned_atomic.c b/arch/arm64/kernel/unaligned_atomic.c
+index 54180bf70..883705ea3 100644
+--- a/arch/arm64/kernel/unaligned_atomic.c
++++ b/arch/arm64/kernel/unaligned_atomic.c
+@@ -1902,7 +1902,7 @@ static struct fault_info HandleCASAL(u64* GPRs, u32 Instr) {
+   return RunCASAL(GPRs, Size, DesiredReg, ExpectedReg, AddressReg);
+ }
+ 
+-static u16 CASNOPExpected16(u16 SrcVal, u16 /*Desired*/) {
++static u16 CASNOPExpected16(u16 SrcVal, u16 Desired) {
+   return SrcVal;
+ }
+ 
+@@ -1922,11 +1922,11 @@ static u16 CASEORDesired16(u16 SrcVal, u16 Desired) {
+   return SrcVal ^ Desired;
+ }
+ 
+-static u16 CASSWAPDesired16(u16 /*SrcVal*/, u16 Desired) {
++static u16 CASSWAPDesired16(u16 SrcVal, u16 Desired) {
+   return Desired;
+ }
+ 
+-static u32 CASNOPExpected32(u32 SrcVal, u32 /*Desired*/) {
++static u32 CASNOPExpected32(u32 SrcVal, u32 Desired) {
+   return SrcVal;
+ }
+ 
+@@ -1946,11 +1946,11 @@ static u32 CASEORDesired32(u32 SrcVal, u32 Desired) {
+   return SrcVal ^ Desired;
+ }
+ 
+-static u32 CASSWAPDesired32(u32 /*SrcVal*/, u32 Desired) {
++static u32 CASSWAPDesired32(u32 SrcVal, u32 Desired) {
+   return Desired;
+ }
+ 
+-static u64 CASNOPExpected64(u64 SrcVal, u64 /*Desired*/) {
++static u64 CASNOPExpected64(u64 SrcVal, u64 Desired) {
+   return SrcVal;
+ }
+ 
+@@ -1970,7 +1970,7 @@ static u64 CASEORDesired64(u64 SrcVal, u64 Desired) {
+   return SrcVal ^ Desired;
+ }
+ 
+-static u64 CASSWAPDesired64(u64 /*SrcVal*/, u64 Desired) {
++static u64 CASSWAPDesired64(u64 SrcVal, u64 Desired) {
+   return Desired;
+ }
+ 

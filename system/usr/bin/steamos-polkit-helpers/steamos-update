@@ -1,0 +1,3 @@
+#!/bin/bash
+# Steam's check for system updates. 7 means there is none, also when asked to install one.
+[[ " $* " == *" --supports-duplicate-detection "* ]] || exit 7

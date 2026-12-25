@@ -1,0 +1,50 @@
+#!/bin/bash
+# init: the first process. Mounts the data partition, creates it on the first start, then runs systemd.
+set -euo pipefail
+export PATH=/usr/bin
+trap 'echo "novax: the system cannot start (line $LINENO)" >&2' ERR
+
+slot_size=8GiB
+
+data_partition() { # The partitions are 1 boot, 2 system A, 3 system B, 4 data
+	local partition
+	for partition in "$disk/${disk##*/}"*; do
+		[[ $(< "$partition/partition") != 4 ]] || echo "/dev/${partition##*/}"
+	done
+}
+
+mount -t proc -o nosuid,nodev,noexec proc /proc
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+
+disk=$(readlink -f "/sys/dev/block/$(mountpoint -d /)/..")
+data=$(data_partition)
+
+if [[ ! $data ]]; then
+	echo "Preparing the memory card for the first start."
+	device=/dev/${disk##*/}
+	edit=(sfdisk --quiet --force --no-reread --no-tell-kernel --wipe never --wipe-partitions never)
+	"${edit[@]}" --relocate gpt-bak-std "$device"
+	"${edit[@]}" --partno 2 "$device" <<< ", $slot_size"
+	"${edit[@]}" --append "$device" <<- EOF
+		name=novax-system-b, size=$slot_size
+		name=novax-data
+	EOF
+	partx --update "$device"
+	data=$(data_partition)
+fi
+
+# The file system survives when a new image is written to the card.
+if [[ $(blkid --probe --match-tag LABEL --output value "$data") != novax-data ]]; then
+	mkfs.ext4 -q -F -L novax-data -O casefold -T huge -m 1 "$data"
+fi
+
+# Up to 3, e2fsck has repaired everything it found.
+e2fsck -p "$data" || (($? < 4)) || e2fsck -y "$data" || (($? < 4))
+mount -o noatime "$data" /home
+
+mkdir -p /home/.novax/{var,etc,etc-work}
+chmod 700 /home/.novax
+mount --bind /home/.novax/var /var
+mount -t overlay -o lowerdir=/etc,upperdir=/home/.novax/etc,workdir=/home/.novax/etc-work overlay /etc
+
+exec /usr/lib/systemd/systemd "$@"

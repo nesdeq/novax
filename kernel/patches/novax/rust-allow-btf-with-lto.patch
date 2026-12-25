@@ -1,0 +1,33 @@
+Subject: [PATCH] rust: allow BTF together with LTO
+
+LTO merges compile units, so pahole can no longer exclude Rust types by
+language, and the kernel cannot parse BTF that contains them. Build Rust
+code without debug info in that case and drop the restriction.
+---
+diff --git a/init/Kconfig b/init/Kconfig
+index c8a7cfa60..e40c49816 100644
+--- a/init/Kconfig
++++ b/init/Kconfig
+@@ -2065,7 +2065,7 @@ config RUST
+ 	depends on !MODVERSIONS || GENDWARFKSYMS
+ 	depends on !GCC_PLUGIN_RANDSTRUCT
+ 	depends on !RANDSTRUCT
+-	depends on !DEBUG_INFO_BTF || (PAHOLE_HAS_LANG_EXCLUDE && !LTO)
++	depends on !DEBUG_INFO_BTF || PAHOLE_HAS_LANG_EXCLUDE
+ 	depends on !CFI || HAVE_CFI_ICALL_NORMALIZE_INTEGERS_RUSTC
+ 	select CFI_ICALL_NORMALIZE_INTEGERS if CFI
+ 	depends on !KASAN || CC_IS_CLANG
+diff --git a/scripts/Makefile.debug b/scripts/Makefile.debug
+index 107db997c..3920f2653 100644
+--- a/scripts/Makefile.debug
++++ b/scripts/Makefile.debug
+@@ -29,6 +29,9 @@ DEBUG_RUSTFLAGS	+= -Cdebuginfo=1
+ ifdef CONFIG_CC_IS_GCC
+ DEBUG_CFLAGS	+= -femit-struct-debug-baseonly
+ endif
++else ifeq ($(CONFIG_LTO)$(CONFIG_DEBUG_INFO_BTF),yy)
++# LTO merges compile units, so pahole cannot exclude Rust types by language.
++DEBUG_RUSTFLAGS	+= -Cdebuginfo=0
+ else
+ DEBUG_RUSTFLAGS	+= -Cdebuginfo=2
+ endif

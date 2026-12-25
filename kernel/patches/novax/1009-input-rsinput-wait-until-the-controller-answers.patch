@@ -1,0 +1,93 @@
+Subject: [PATCH] Input: rsinput: wait until the controller answers
+
+The time the controller needs to boot varies. The report parameters went
+out after a fixed delay, so a slow boot after power-on or resume lost
+them and left the controller in its default mode.
+
+Send them once the controller has answered the version request, and
+repeat that request in case it was lost as well. Without any answer the
+parameters are sent anyway.
+
+Based on the pocknix patch "input: rsinput: handshake the MCU version
+before params on init" by jaewun, which also provides the timeout and the
+number of attempts.
+---
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+index afcb90ae5..1ade1b1bd 100644
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -5,6 +5,7 @@
+  * Copyright (C) 2024 Teguh Sobirin <teguh@sobir.in>
+  *
+  */
++#include <linux/completion.h>
+ #include <linux/devm-helpers.h>
+ #include <linux/errno.h>
+ #include <linux/gpio/consumer.h>
+@@ -52,6 +53,8 @@
+ #define MCU_PKT_SIZE_MIN          9
+ 
+ #define MCU_VERSION_MAX_LEN       64
++#define MCU_VERSION_TIMEOUT       500
++#define MCU_VERSION_ATTEMPTS      3
+ #define REPORT_RESUME_TIME        500
+ 
+ #define RUMBLE_EFFECTS            16 /* as many as ff-memless offers */
+@@ -67,6 +70,7 @@ struct rsinput_driver {
+     uint8_t rx_buf[1024];
+     size_t rx_len;
+     uint8_t sequence_number;
++    struct completion version_received;
+     bool resuming;
+     ktime_t resume_time;
+     bool invert_x;
+@@ -129,17 +133,27 @@ static int rsinput_send_command(struct rsinput_driver *drv, uint8_t cmd, const u
+ }
+ 
+ static int rsinput_init_commands(struct rsinput_driver *drv) {
++    bool answered = false;
+     int error;
+ 
+     msleep(50);
+-    uint8_t version_request[] = {DATA_COMMOD_VERSION};
+-    error = rsinput_send_command(drv, CMD_COMMOD, version_request, sizeof(version_request));
+-    if (error < 0) {
+-        dev_err(&drv->serdev->dev, "Failed to request MCU version: %d\n", error);
+-        return error;
++    reinit_completion(&drv->version_received);
++
++    /* Commands sent before the MCU has booted are lost. */
++    for (int i = 0; i < MCU_VERSION_ATTEMPTS && !answered; i++) {
++        uint8_t version_request[] = {DATA_COMMOD_VERSION};
++        error = rsinput_send_command(drv, CMD_COMMOD, version_request, sizeof(version_request));
++        if (error < 0) {
++            dev_err(&drv->serdev->dev, "Failed to request MCU version: %d\n", error);
++            return error;
++        }
++
++        answered = wait_for_completion_timeout(&drv->version_received,
++                                               msecs_to_jiffies(MCU_VERSION_TIMEOUT));
+     }
++    if (!answered)
++        dev_warn(&drv->serdev->dev, "No answer from the MCU\n");
+ 
+-    msleep(50);
+     uint8_t mcu_params[] = {
+         DATA_COMMOD_SET_PAR, 
+         0x01,
+@@ -170,6 +184,7 @@ static void handle_cmd_commod(struct rsinput_driver *drv, const uint8_t *data, s
+             } else {
+                 dev_err(&drv->serdev->dev, "Invalid MCU version response length\n");
+             }
++            complete(&drv->version_received);
+             break;
+         case DATA_COMMOD_SET_PAR:
+             dev_dbg(&drv->serdev->dev, "MCU parameters set successfully\n");
+@@ -431,6 +446,7 @@ static int rsinput_probe(struct serdev_device *serdev) {
+ 
+     drv->serdev = serdev;
+     drv->sequence_number = 0;
++    init_completion(&drv->version_received);
+ 
+     serdev_device_set_drvdata(serdev, drv);
+ 

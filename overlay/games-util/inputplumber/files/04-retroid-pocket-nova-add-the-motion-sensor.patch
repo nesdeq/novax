@@ -1,0 +1,26 @@
+From: virtudude <virtudude@protonmail.com>
+Subject: [PATCH] Retroid Pocket Nova: Add the motion sensor
+---
+diff --git a/rootfs/usr/share/inputplumber/devices/50-retroid_pocket_nova.yaml b/rootfs/usr/share/inputplumber/devices/50-retroid_pocket_nova.yaml
+index 3648820..1a55c7e 100644
+--- a/rootfs/usr/share/inputplumber/devices/50-retroid_pocket_nova.yaml
++++ b/rootfs/usr/share/inputplumber/devices/50-retroid_pocket_nova.yaml
+@@ -30,6 +30,18 @@ source_devices:
+       phys_path: gpio-keys/input0
+       handler: event*
+ 
++  - group: imu
++    fastrpc:
++      name: fastrpc-adsp
++    config:
++      imu:
++        # QMI8658 orientation
++        mount_matrix:
++          x: [0, -1, 0]
++          y: [0, 0, 1]
++          z: [-1, 0, 0]
++        gyro_auto_calibration: true
++
+ target_devices:
+   - xbox-elite
+   # gpio-keys node is shared between gamepad and volume up key,

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Without the freeform feature games get no window title and navigation bar. -->
+<permissions>
+</permissions>

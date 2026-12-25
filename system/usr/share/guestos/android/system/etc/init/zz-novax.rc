@@ -1,0 +1,23 @@
+# Android's interface in the right size for the Nova's screen
+on early-init
+    setprop ro.sf.lcd_density 320
+
+# Lepton forwards adb to the network, and it asks for no key
+service adbd /system/bin/true
+    override
+    disabled
+    oneshot
+
+# The original has a key combination, for which init would block on Lepton's input pipes
+service bugreport /system/bin/true
+    override
+    disabled
+    oneshot
+
+service novax_clipboard /system/bin/novax-clipboard
+    user root
+    group root
+    disabled
+
+on zygote-start && property:ro.build.version.sdk=30
+    start novax_clipboard

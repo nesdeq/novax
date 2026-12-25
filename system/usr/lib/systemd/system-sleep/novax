@@ -1,0 +1,4 @@
+#!/bin/bash
+# The CPU cluster only powers down in sleep if this idle state is allowed.
+[[ $1 == pre ]] && disable=0 || disable=1
+echo "$disable" >/sys/devices/system/cpu/cpu0/cpuidle/state1/disable

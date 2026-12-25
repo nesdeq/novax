@@ -1,0 +1,14 @@
+app-containers/podman
+app-emulation/fex
+app-emulation/lepton-guest
+app-misc/evtest
+games-util/game-device-udev-rules
+games-util/inputplumber
+games-util/mangohud
+gui-wm/gamescope
+media-libs/qcom-va-driver
+sys-apps/hexagonrpc
+sys-apps/steamos-manager
+sys-apps/which
+sys-kernel/scx-lavd
+x11-libs/libXrandr

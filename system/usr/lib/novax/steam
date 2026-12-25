@@ -1,0 +1,44 @@
+#!/bin/bash
+# steam: starts the Steam client. The session runs it inside gamescope.
+set -euo pipefail
+
+steam=$HOME/.local/share/Steam
+package=$steam/package
+
+# Valve's steamdeck_* channels have no current ARM client, but Deck mode always returns to one of them
+beta=$(cat "$package/beta" || true)
+case ${beta:=steamdeck_stable} in
+	steamdeck_beta | steamdeck_publicbeta) channel=linux_arm64_publicbeta ;;
+	*) channel=linux_arm64_stable ;;
+esac
+
+# Steam takes the installed version from the manifest named after package/beta
+manifest=$package/steam_client_${beta}_linuxarm64.manifest
+newest=$(ls -t "$package"/steam_client_*_linuxarm64.installed | head -n 1)
+case ${newest##*/} in
+	"steam_client_${channel}_linuxarm64.installed") cp -p "${newest%.installed}.manifest" "$manifest" ;;
+	"steam_client_${beta}_linuxarm64.installed") ;;
+	*) rm -f "$manifest" ;;
+esac
+
+# Steam lists only the compatibility tools it finds here when it starts
+mkdir -p "$steam/compatibilitytools.d"
+find "$steam/compatibilitytools.d" -xtype l -delete
+for tool in /usr/share/steam/compatibilitytools.d/*/; do
+	ln -sfn "${tool%/}" "$steam/compatibilitytools.d/"
+done
+
+# Without this file a login may fail
+touch "$steam/config/SteamAppData.vdf"
+
+export PATH=$steam/steam-runtime-steamrt-arm64/bin:$PATH
+export FUSERMOUNT_PROG=/run/host/usr/bin/fusermount3
+# Compatibility tools start with these instead of Steam's own
+export SYSTEM_PATH=$PATH SYSTEM_LD_LIBRARY_PATH=
+export LD_LIBRARY_PATH=$steam/steamrtarm64:$steam/lib/aarch64-linux-gnu
+# Steam looks up functions of this library without loading it, and fails to change the display mode
+export LD_PRELOAD=/usr/lib64/libXrandr.so.2
+
+# Steam loads some of its modules relative to this directory
+cd "$steam/steamrtarm64"
+exec ./steam -gamepadui -steamos3 -steampal -steamdeck -noverifyfiles -clientbeta "$channel"

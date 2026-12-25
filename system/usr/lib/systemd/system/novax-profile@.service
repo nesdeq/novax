@@ -1,0 +1,10 @@
+[Unit]
+Description=Fan, GPU, Wi-Fi and scheduler settings of the %i profile
+# Quick switching must not hit the start limit
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RuntimeDirectory=novax
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/flock %t/novax /usr/lib/novax/profile %i

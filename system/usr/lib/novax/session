@@ -1,0 +1,70 @@
+#!/bin/bash
+# session: runs Steam in gamescope and restarts or shuts down when Steam asks for it.
+set -euo pipefail
+
+seed=/usr/share/novax/steam
+steam=$HOME/.local/share/Steam
+setup=$XDG_RUNTIME_DIR/steamos-oobe-image
+
+# Games of a session that ended without closing them
+systemctl --user stop 'app-steam-app*.scope'
+
+# .steam is copied last, so it marks a complete copy
+if [[ ! -e $HOME/.steam ]]; then
+	echo "Installing Steam." >/dev/tty1
+	mkdir -p "$HOME/.local/share"
+	cp -dR --preserve=mode,timestamps "$seed/.local/share/Steam" "$HOME/.local/share"
+	cp -dR "$seed/.steam" "$HOME"
+fi
+
+# Steam shows its first setup as long as /etc/steamos-oobe-image leads to a file
+if grep -qsE '"CompletedOOBE(Stage1)?"[[:space:]]+"1"' "$HOME/.steam/registry.vdf" "$steam/registry.vdf" ||
+	grep -qs '"AccountName"' "$steam/config/loginusers.vdf"; then
+	rm -f "$setup"
+else
+	: >"$setup"
+fi
+
+export GAMESCOPE_INTERNAL_DEVICE_ID=rpnova
+export GAMESCOPE_PATCHED_EDID_FILE=$XDG_RUNTIME_DIR/gamescope-edid.bin
+# Steam derives its interface size from the size of the screen, and this one is too small for it
+export GAMESCOPE_FAKE_OUTPUT_MM=177x100
+export GAMESCOPE_NV12_COLORSPACE=k_EStreamColorspace_BT601
+export GAMESCOPE_DISABLE_ASYNC_FLIPS=1
+
+export STEAM_DISPLAY_REFRESH_LIMITS=60,120
+export STEAM_GAMESCOPE_COLOR_MANAGED=1
+export STEAM_GAMESCOPE_VIRTUAL_WHITE=1
+export STEAM_ENABLE_VOLUME_HANDLER=1
+export STEAM_DISABLE_AUDIO_DEVICE_SWITCHING=1
+export STEAM_ALLOW_DRIVE_UNMOUNT=1
+export STEAMOS_STEAM_REBOOT_SENTINEL=$XDG_RUNTIME_DIR/steam-reboot
+export STEAMOS_STEAM_SHUTDOWN_SENTINEL=$XDG_RUNTIME_DIR/steam-shutdown
+export SRT_LOG_TO_JOURNAL=1
+export QT_IM_MODULE=steam GTK_IM_MODULE=Steam
+export XCURSOR_THEME=steam XCURSOR_SCALE=256
+
+export mesa_glthread=true
+export VKD3D_SWAPCHAIN_LATENCY_FRAMES=3
+export PROTON_USE_XALIA=0
+export PREFER_VULKAN=1
+export STEAMLINK_V4L2_RESET_AFTER_LAST_BUF=1
+# Games run on the five large cores, so they must not count the small ones
+export STEAM_LAUNCH_WRAPPER_AFFINITY_LIST=0xf8
+export WINE_CPU_TOPOLOGY=5:3,4,5,6,7 PROTON_CPU_TOPOLOGY=5:3,4,5,6,7
+# Android games open as a flat window and accept Steam's virtual controller
+export APP_WANTS_FLATSCREEN=true
+export LEPTON_ENV_SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=1
+
+rm -f "$STEAMOS_STEAM_REBOOT_SENTINEL" "$STEAMOS_STEAM_SHUTDOWN_SENTINEL"
+systemctl --user start novax-gaming.target
+gamescope --steam --backend drm --rt --xwayland-count 2 --mangoapp --prefer-output '*,DSI-1' \
+	--default-touch-mode 4 --hide-cursor-delay 3000 --fade-out-duration 200 \
+	--cursor "$steam/tenfoot/resource/images/cursors/arrow.png" -- /usr/lib/novax/steam || true
+systemctl --user stop novax-gaming.target
+
+if [[ -e $STEAMOS_STEAM_REBOOT_SENTINEL ]]; then
+	systemctl reboot
+elif [[ -e $STEAMOS_STEAM_SHUTDOWN_SENTINEL ]]; then
+	systemctl poweroff
+fi

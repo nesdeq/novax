@@ -1,0 +1,51 @@
+#!/bin/bash
+# profile NAME: applies the part of a power profile that steamos-manager does not cover.
+set -u
+
+profile=/usr/lib/novax/profiles/$1
+. "$profile" || exit 1
+ln -sfn "$profile" /run/novax/profile
+failed=0
+
+expect() { # WHAT VALUE ACTUAL
+	[[ $3 == "$2" ]] && return
+	echo "$1 is '$3', expected '$2'" >&2
+	failed=1
+}
+
+put() { # FILE VALUE
+	echo "$2" > "$1"
+	expect "$1" "$2" "$(< "$1")"
+}
+
+# Zones with fewer fan steps only have the upper ones
+read -ra trips <<< "$FAN_TRIPS"
+for zone in /sys/class/thermal/thermal_zone*; do
+	active=()
+	for type in "$zone"/trip_point_*_type; do
+		[[ -e $type && $(< "$type") == active ]] && active+=("${type%type}temp")
+	done
+	for i in "${!active[@]}"; do
+		put "${active[i]}" "${trips[i - ${#active[@]}]}"
+	done
+done
+
+put /sys/class/devfreq/3d00000.gpu/polling_interval "$GPU_POLLING_MS"
+
+# steamos-manager writes this file once the user sets Wi-Fi power saving in Steam
+if [[ ! -e /etc/NetworkManager/conf.d/99-valve-wifi-backend.conf ]]; then
+	[[ $WIFI_POWER_SAVE == on ]] && powersave=3 || powersave=2
+	mkdir -p /run/NetworkManager/conf.d
+	printf '[connection]\nwifi.powersave=%s\n' "$powersave" > /run/NetworkManager/conf.d/50-novax-profile.conf
+	systemctl --quiet is-active NetworkManager.service && nmcli general reload conf
+	for phy in /sys/class/net/*/phy80211; do
+		[[ -e $phy ]] || continue
+		interface=$(basename "${phy%/phy80211}")
+		iw dev "$interface" set power_save "$WIFI_POWER_SAVE"
+		expect "Wi-Fi power saving on $interface" "Power save: $WIFI_POWER_SAVE" "$(iw dev "$interface" get power_save)"
+	done
+fi
+
+systemctl try-restart scx.service || failed=1
+
+exit "$failed"

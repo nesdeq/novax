@@ -1,0 +1,460 @@
+From: enjihn <150061999+enjihn@users.noreply.github.com>
+Subject: [PATCH] drm: support known-display profiles for EDID-less panels
+
+Expose connector, device_id (GAMESCOPE_INTERNAL_DEVICE_ID, internal
+connectors only), internal, and has_edid to known-display matches() so Lua
+profiles can identify EDID-less panels.
+
+---
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+index 1faa8d8..947f2d7 100644
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -3487,7 +3487,19 @@ namespace gamescope
+ 		{
+ 			CScriptScopedLock script;
+ 
+-			auto oKnownDisplay = script.Manager().Gamescope().Config.LookupDisplay( script, m_Mutable.szMakePNP, pProduct->product, m_Mutable.szModel, m_Mutable.szDataString );
++			const bool bInternal = GetScreenType() == GAMESCOPE_SCREEN_TYPE_INTERNAL;
++			const char *pszDeviceId = bInternal ? getenv( "GAMESCOPE_INTERNAL_DEVICE_ID" ) : nullptr;
++			auto oKnownDisplay = script.Manager().Gamescope().Config.LookupDisplay( script, GamescopeDisplayLookupInfo
++			{
++				.vendor = m_Mutable.szMakePNP,
++				.product = pProduct->product,
++				.model = m_Mutable.szModel,
++				.dataString = m_Mutable.szDataString,
++				.connector = m_Mutable.szName,
++				.deviceId = pszDeviceId ? pszDeviceId : "",
++				.internal = bInternal,
++				.hasEdid = m_Mutable.bHasPhysicalEdid,
++			} );
+ 			if ( oKnownDisplay )
+ 			{
+ 				sol::table tTable = oKnownDisplay->second;
+@@ -3586,9 +3598,9 @@ namespace gamescope
+ 					bHasKnownHDRInfo = true;
+ 				}
+ 			}
+-			else
++			if ( m_Mutable.ValidDynamicRefreshRates.empty() )
+ 			{
+-				// Unknown display, see if there are any other refresh rates in the EDID we can get.
++				// Unknown display, or a known one without its own refresh rates.
+ 				AddConnectorModesAsDynamicRefreshRates();
+ 			}
+ 		}
+diff --git a/src/Script/Script.cpp b/src/Script/Script.cpp
+index 9833339..fae5bfa 100644
+--- a/src/Script/Script.cpp
++++ b/src/Script/Script.cpp
+@@ -243,16 +243,20 @@ namespace gamescope
+     // GamescopeScript_t
+     //
+ 
+-    std::optional<std::pair<std::string_view, sol::table>> GamescopeScript_t::Config_t::LookupDisplay( CScriptScopedLock &script, std::string_view psvVendor,  uint16_t uProduct, std::string_view psvModel, std::string_view psvDataString )
++    std::optional<std::pair<std::string_view, sol::table>> GamescopeScript_t::Config_t::LookupDisplay( CScriptScopedLock &script, const GamescopeDisplayLookupInfo &display )
+     {
+         int nMaxPrority = -1;
+         std::optional<std::pair<std::string_view, sol::table>> oOutDisplay;
+ 
+         sol::table tDisplay = script->create_table();
+-        tDisplay["vendor"] = psvVendor;
+-        tDisplay["product"] = uProduct;
+-        tDisplay["model"] = psvModel;
+-        tDisplay["data_string"] = psvDataString;
++        tDisplay["vendor"] = display.vendor;
++        tDisplay["product"] = display.product;
++        tDisplay["model"] = display.model;
++        tDisplay["data_string"] = display.dataString;
++        tDisplay["connector"] = display.connector;
++        tDisplay["device_id"] = display.deviceId;
++        tDisplay["internal"] = display.internal;
++        tDisplay["has_edid"] = display.hasEdid;
+ 
+         for ( auto iter : KnownDisplays )
+         {
+diff --git a/src/Script/Script.h b/src/Script/Script.h
+index 1e5a5ff..4f3390d 100644
+--- a/src/Script/Script.h
++++ b/src/Script/Script.h
+@@ -2,7 +2,9 @@
+ 
+ #include "../Utils/Dict.h"
+ 
++#include <cstdint>
+ #include <mutex>
++#include <string_view>
+ 
+ #if HAVE_SCRIPTING
+ 
+@@ -12,6 +14,22 @@ namespace gamescope
+ {
+     class CScriptScopedLock;
+ 
++    // Identity offered to known-display matches(). vendor/product/model/
++    // dataString come from the parsed EDID (physical or synthetic); connector,
++    // deviceId, internal, and hasEdid let profiles match EDID-less internal
++    // panels whose synthetic EDID carries no useful identity of its own.
++    struct GamescopeDisplayLookupInfo
++    {
++        std::string_view vendor;
++        uint16_t product = 0;
++        std::string_view model;
++        std::string_view dataString;
++        std::string_view connector;
++        std::string_view deviceId;
++        bool internal = false;
++        bool hasEdid = false;
++    };
++
+     struct GamescopeScript_t
+     {
+         // Stores table entries, and caches sol::table
+@@ -30,7 +48,7 @@ namespace gamescope
+ 
+             sol::table KnownDisplays;
+ 
+-            std::optional<std::pair<std::string_view, sol::table>> LookupDisplay( CScriptScopedLock &script, std::string_view psvVendor, uint16_t uProduct, std::string_view psvModel, std::string_view psvDataString );
++            std::optional<std::pair<std::string_view, sol::table>> LookupDisplay( CScriptScopedLock &script, const GamescopeDisplayLookupInfo &display );
+         } Config;
+     };
+ 
+diff --git a/tests/meson.build b/tests/meson.build
+index 62208e8..71033b7 100644
+--- a/tests/meson.build
++++ b/tests/meson.build
+@@ -8,7 +8,7 @@ endforeach
+ 
+ gamescope_tests = executable(
+ 	'gamescope_tests',
+-	unittest_src + ['../src/color_helpers.cpp', '../src/edid.cpp', 'test_color_helpers.cpp', 'test_convar.cpp', 'test_edid.cpp', 'test_focus_placement.cpp', 'test_mangoapp_config.cpp', 'test_mangoapp_control.cpp', 'test_mode_list.cpp', 'test_present_timing_schedule.cpp', 'test_process.cpp', 'test_scanout_transform.cpp', 'test_swapchain_wire.cpp', 'test_upscale.cpp', 'test_utils_commit_queue.cpp', 'test_utils_parsers.cpp', 'test_utils_string.cpp', 'test_utils_vblank_schedule.cpp', 'test_vrclient_detect.cpp'] + swapchain_client_src + limiter_client_src + [swapchain_server_header],
++	unittest_src + ['../src/color_helpers.cpp', '../src/edid.cpp', 'test_color_helpers.cpp', 'test_convar.cpp', 'test_display_lookup.cpp', 'test_edid.cpp','test_focus_placement.cpp', 'test_mangoapp_config.cpp', 'test_mangoapp_control.cpp', 'test_mode_list.cpp', 'test_present_timing_schedule.cpp', 'test_process.cpp', 'test_scanout_transform.cpp', 'test_swapchain_wire.cpp', 'test_synthetic_edid.cpp', 'test_upscale.cpp','test_utils_commit_queue.cpp', 'test_utils_parsers.cpp', 'test_utils_string.cpp', 'test_utils_vblank_schedule.cpp', 'test_vrclient_detect.cpp'] + swapchain_client_src + limiter_client_src + [swapchain_server_header],
+ 	include_directories: [srcdir, sol2_include],
+ 	dependencies: [catch2_dep, luajit_dep, cap_dep, displayinfo_dep, drm_dep, glm_dep, vulkan_dep, wlroots_dep, dep_wayland, wayland_server],
+ 	cpp_args: gamescope_cpp_args,
+@@ -18,6 +18,7 @@ reaper_test_helper = executable('reaper_test_helper', 'reaper_test_helper.cpp')
+ 
+ test('convar', gamescope_tests, args: ['[convar]'])
+ test('color_helpers', gamescope_tests, args: ['[color_helpers]'])
++test('display', gamescope_tests, args: ['[display]'])
+ test('edid', gamescope_tests, args: ['[edid]'])
+ test('focus_placement', gamescope_tests, args: ['[focus_placement]'])
+ test('mangoapp_config', gamescope_tests, args: ['[mangoapp_config]'])
+diff --git a/tests/test_display_lookup.cpp b/tests/test_display_lookup.cpp
+new file mode 100644
+index 0000000..db7618b
+--- /dev/null
++++ b/tests/test_display_lookup.cpp
+@@ -0,0 +1,70 @@
++#include <catch2/catch_test_macros.hpp>
++
++#include "Script/Script.h"
++
++using namespace gamescope;
++
++TEST_CASE("Known-display matching receives connector identity", "[display]")
++{
++    CScriptScopedLock script;
++    script->script( R"(
++        gamescope.config.known_displays.test_edidless_panel = {
++            pretty_name = "Test EDID-less panel",
++            matches = function(display)
++                if display.connector == "DSI-1" and
++                   display.device_id == "test-device" and
++                   display.internal and
++                   not display.has_edid then
++                    return 6000
++                end
++                return -1
++            end,
++        }
++        gamescope.config.known_displays.test_model_panel = {
++            pretty_name = "Test model-matched panel",
++            matches = function(display)
++                if display.model == "Gamescope" then
++                    return 100
++                end
++                return -1
++            end,
++        }
++    )" );
++
++    // A synthetic EDID parses with the generic Gamescope identity, so an
++    // identity-based profile must outrank a model-based one.
++    const GamescopeDisplayLookupInfo panel
++    {
++        .vendor = "FRG",
++        .product = 0x01f4,
++        .model = "Gamescope",
++        .dataString = "",
++        .connector = "DSI-1",
++        .deviceId = "test-device",
++        .internal = true,
++        .hasEdid = false,
++    };
++
++    auto match = script.Manager().Gamescope().Config.LookupDisplay( script, panel );
++    REQUIRE( match.has_value() );
++    CHECK( match->first == "test_edidless_panel" );
++
++    GamescopeDisplayLookupInfo wrongDevice = panel;
++    wrongDevice.deviceId = "other-device";
++    auto fallback = script.Manager().Gamescope().Config.LookupDisplay( script, wrongDevice );
++    REQUIRE( fallback.has_value() );
++    CHECK( fallback->first == "test_model_panel" );
++
++    GamescopeDisplayLookupInfo physical = panel;
++    physical.model = "Some Panel";
++    physical.hasEdid = true;
++    CHECK_FALSE( script.Manager().Gamescope().Config.LookupDisplay( script, physical ) );
++
++    GamescopeDisplayLookupInfo external = panel;
++    external.internal = false;
++    external.model = "Some Panel";
++    CHECK_FALSE( script.Manager().Gamescope().Config.LookupDisplay( script, external ) );
++
++    script.Manager().Gamescope().Config.KnownDisplays["test_edidless_panel"] = sol::lua_nil;
++    script.Manager().Gamescope().Config.KnownDisplays["test_model_panel"] = sol::lua_nil;
++}
+diff --git a/tests/test_synthetic_edid.cpp b/tests/test_synthetic_edid.cpp
+new file mode 100644
+index 0000000..6bb93b9
+--- /dev/null
++++ b/tests/test_synthetic_edid.cpp
+@@ -0,0 +1,236 @@
++#include <catch2/catch_test_macros.hpp>
++
++#include "backend.h"
++#include "edid.h"
++
++#include <cmath>
++#include <cstdint>
++
++extern "C"
++{
++#include "libdisplay-info/cta.h"
++#include "libdisplay-info/edid.h"
++#include "libdisplay-info/info.h"
++}
++
++using namespace gamescope;
++
++static const EdidModeInfo k_Odin3Mode
++{
++    .clockKHz = 267843,
++    .hdisplay = 1080,
++    .hsyncStart = 1104,
++    .hsyncEnd = 1105,
++    .htotal = 1129,
++    .vdisplay = 1920,
++    .vsyncStart = 1948,
++    .vsyncEnd = 1949,
++    .vtotal = 1977,
++    .physicalWidthMm = 136,
++    .physicalHeightMm = 68,
++    .hsyncPositive = true,
++    .vsyncPositive = true,
++};
++
++TEST_CASE("Synthetic EDID represents the complete DRM mode", "[edid]")
++{
++    const EdidModeInfo expected = k_Odin3Mode;
++
++    const std::vector<uint8_t> edid = GenerateSimpleEdid( expected );
++    REQUIRE( edid.size() == 256 );
++
++    for ( size_t block = 0; block < edid.size() / 128; block++ )
++    {
++        uint8_t checksum = 0;
++        for ( size_t i = 0; i < 128; i++ )
++            checksum += edid[block * 128 + i];
++        REQUIRE( checksum == 0 );
++    }
++
++    const uint8_t *dtd = &edid[0x36];
++    const uint32_t pixelClockKHz = ( dtd[0] | ( dtd[1] << 8 ) ) * 10;
++    const uint32_t hactive = dtd[2] | ( ( dtd[4] >> 4 ) << 8 );
++    const uint32_t hblank = dtd[3] | ( ( dtd[4] & 0xf ) << 8 );
++    const uint32_t vactive = dtd[5] | ( ( dtd[7] >> 4 ) << 8 );
++    const uint32_t vblank = dtd[6] | ( ( dtd[7] & 0xf ) << 8 );
++    const double refreshHz = ( pixelClockKHz * 1000.0 ) /
++        ( ( hactive + hblank ) * ( vactive + vblank ) );
++
++    CHECK( hactive == expected.hdisplay );
++    CHECK( vactive == expected.vdisplay );
++    CHECK( std::abs( static_cast<int64_t>( pixelClockKHz ) - expected.clockKHz ) <= 5 );
++    CHECK( std::fabs( refreshHz - 120.0 ) < 0.01 );
++    CHECK( edid[0x15] == 14 );
++    CHECK( edid[0x16] == 7 );
++    CHECK( ( edid[0x18] & 0x01 ) == 0 );
++    CHECK( edid[128] == 0x02 );
++    CHECK( edid[130] == 4 );
++
++    di_info *info = di_info_parse_edid( edid.data(), edid.size() );
++    REQUIRE( info != nullptr );
++    di_info_destroy( info );
++}
++
++TEST_CASE("Synthetic EDID advertises sRGB chromaticity", "[edid]")
++{
++    const std::vector<uint8_t> edid = GenerateSimpleEdid( k_Odin3Mode );
++    REQUIRE( !edid.empty() );
++
++    di_info *info = di_info_parse_edid( edid.data(), edid.size() );
++    REQUIRE( info != nullptr );
++
++    const di_edid_chromaticity_coords *chroma =
++        di_edid_get_chromaticity_coords( di_info_get_edid( info ) );
++    REQUIRE( chroma != nullptr );
++    CHECK( std::fabs( chroma->red_x - 0.640f ) < 0.002f );
++    CHECK( std::fabs( chroma->red_y - 0.330f ) < 0.002f );
++    CHECK( std::fabs( chroma->green_x - 0.300f ) < 0.002f );
++    CHECK( std::fabs( chroma->green_y - 0.600f ) < 0.002f );
++    CHECK( std::fabs( chroma->blue_x - 0.150f ) < 0.002f );
++    CHECK( std::fabs( chroma->blue_y - 0.060f ) < 0.002f );
++    CHECK( std::fabs( chroma->white_x - 0.3127f ) < 0.002f );
++    CHECK( std::fabs( chroma->white_y - 0.3290f ) < 0.002f );
++
++    di_info_destroy( info );
++}
++
++TEST_CASE("Synthetic EDID treats unencodable physical size as unknown", "[edid]")
++{
++    EdidModeInfo mode = k_Odin3Mode;
++    mode.physicalWidthMm = 5000;
++
++    const std::vector<uint8_t> edid = GenerateSimpleEdid( mode );
++    REQUIRE( !edid.empty() );
++
++    const uint8_t *dtd = &edid[0x36];
++    CHECK( edid[0x15] == 0 );
++    CHECK( edid[0x16] == 0 );
++    CHECK( dtd[12] == 0 );
++    CHECK( dtd[13] == 0 );
++    CHECK( dtd[14] == 0 );
++}
++
++TEST_CASE("HDR patching inserts valid metadata into the synthetic CTA", "[edid][hdr]")
++{
++    const std::vector<uint8_t> edid = GenerateSimpleEdid( k_Odin3Mode );
++    REQUIRE( !edid.empty() );
++
++    BackendConnectorHDRInfo hdrInfo{};
++    hdrInfo.bExposeHDRSupport = true;
++    hdrInfo.eOutputEncodingEOTF = EOTF_Gamma22;
++    hdrInfo.uMaxContentLightLevel = 650;
++    hdrInfo.uMaxFrameAverageLuminance = 650;
++    REQUIRE( hdrInfo.ShouldPatchEDID() );
++
++    const std::optional<std::vector<uint8_t>> patched = PatchEdid( edid, hdrInfo, false );
++    REQUIRE( patched.has_value() );
++    REQUIRE( patched->size() == edid.size() );
++
++    for ( size_t block = 0; block < patched->size() / 128; block++ )
++    {
++        uint8_t checksum = 0;
++        for ( size_t i = 0; i < 128; i++ )
++            checksum += ( *patched )[block * 128 + i];
++        REQUIRE( checksum == 0 );
++    }
++
++    // The descriptor offset must sit past the inserted 7-byte block, or the
++    // block would be misread as a detailed timing.
++    CHECK( ( *patched )[128 + 2] == 4 + 7 );
++
++    di_info *info = di_info_parse_edid( patched->data(), patched->size() );
++    REQUIRE( info != nullptr );
++
++    const di_cta_hdr_static_metadata_block *hdrBlock = nullptr;
++    const di_edid_ext *const *exts = di_edid_get_extensions( di_info_get_edid( info ) );
++    for ( ; *exts != nullptr; exts++ )
++    {
++        const di_edid_cta *cta = di_edid_ext_get_cta( *exts );
++        if ( !cta )
++            continue;
++
++        const di_cta_data_block *const *blocks = di_edid_cta_get_data_blocks( cta );
++        for ( ; *blocks != nullptr; blocks++ )
++        {
++            if ( di_cta_data_block_get_tag( *blocks ) == DI_CTA_DATA_BLOCK_HDR_STATIC_METADATA )
++                hdrBlock = di_cta_data_block_get_hdr_static_metadata( *blocks );
++        }
++    }
++
++    REQUIRE( hdrBlock != nullptr );
++    CHECK( hdrBlock->eotfs->pq );
++    // The CTA luminance encoding is coarse; just require the right ballpark.
++    CHECK( hdrBlock->desired_content_max_luminance > 550.0f );
++    CHECK( hdrBlock->desired_content_max_luminance < 800.0f );
++
++    di_info_destroy( info );
++}
++
++TEST_CASE("Synthetic EDID rejects timings EDID cannot encode", "[edid]")
++{
++    EdidModeInfo mode = k_Odin3Mode;
++    REQUIRE( !GenerateSimpleEdid( mode ).empty() );
++
++    mode = k_Odin3Mode;
++    mode.hdisplay = 4096;
++    REQUIRE( GenerateSimpleEdid( mode ).empty() );
++
++    mode = k_Odin3Mode;
++    mode.clockKHz = 0;
++    REQUIRE( GenerateSimpleEdid( mode ).empty() );
++
++    mode = k_Odin3Mode;
++    mode.hsyncStart = mode.hdisplay - 1;
++    REQUIRE( GenerateSimpleEdid( mode ).empty() );
++
++    mode = k_Odin3Mode;
++    mode.htotal = mode.hdisplay;
++    REQUIRE( GenerateSimpleEdid( mode ).empty() );
++}
++
++TEST_CASE("Synthetic EDID clamps sync porches it cannot describe", "[edid]")
++{
++    EdidModeInfo mode = k_Odin3Mode;
++    mode.vsyncStart = mode.vdisplay + 412;
++    mode.vsyncEnd = mode.vsyncStart + 4;
++    mode.vtotal = mode.vsyncEnd + 8;
++
++    std::vector<uint8_t> edid = GenerateSimpleEdid( mode );
++    REQUIRE( edid.size() == 256 );
++
++    const uint8_t *dtd = &edid[0x36];
++    uint32_t vsyncOffset = ( ( dtd[10] >> 4 ) & 0xf ) | ( ( ( dtd[11] >> 2 ) & 0x3 ) << 4 );
++    uint32_t vsyncWidth  = ( dtd[10] & 0xf ) | ( ( dtd[11] & 0x3 ) << 4 );
++    CHECK( vsyncOffset == 63 );
++    CHECK( vsyncWidth == 4 );
++
++    di_info *info = di_info_parse_edid( edid.data(), edid.size() );
++    REQUIRE( info != nullptr );
++    di_info_destroy( info );
++
++    mode = k_Odin3Mode;
++    mode.vsyncEnd = mode.vsyncStart + 64;
++    mode.vtotal = mode.vsyncEnd + 1;
++    edid = GenerateSimpleEdid( mode );
++    REQUIRE( edid.size() == 256 );
++    dtd = &edid[0x36];
++    vsyncWidth = ( dtd[10] & 0xf ) | ( ( dtd[11] & 0x3 ) << 4 );
++    CHECK( vsyncWidth == 63 );
++}
++
++TEST_CASE("Synthetic EDID encodes sync timings in the correct DTD bytes", "[edid]")
++{
++    const std::vector<uint8_t> edid = GenerateSimpleEdid( k_Odin3Mode );
++    REQUIRE( edid.size() == 256 );
++
++    const uint8_t *dtd = &edid[0x36];
++    const uint32_t hsyncOffset = dtd[8] | ( ( dtd[11] >> 6 ) << 8 );
++    const uint32_t hsyncWidth  = dtd[9] | ( ( ( dtd[11] >> 4 ) & 0x3 ) << 8 );
++    const uint32_t vsyncOffset = ( ( dtd[10] >> 4 ) & 0xf ) | ( ( ( dtd[11] >> 2 ) & 0x3 ) << 4 );
++    const uint32_t vsyncWidth  = ( dtd[10] & 0xf ) | ( ( dtd[11] & 0x3 ) << 4 );
++
++    CHECK( hsyncOffset == k_Odin3Mode.hsyncStart - k_Odin3Mode.hdisplay );
++    CHECK( hsyncWidth  == k_Odin3Mode.hsyncEnd - k_Odin3Mode.hsyncStart );
++    CHECK( vsyncOffset == k_Odin3Mode.vsyncStart - k_Odin3Mode.vdisplay );
++    CHECK( vsyncWidth  == k_Odin3Mode.vsyncEnd - k_Odin3Mode.vsyncStart );
++}

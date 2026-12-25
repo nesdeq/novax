@@ -1,0 +1,18 @@
+dev-lang/rust -clippy -rustfmt rust-src
+gui-wm/gamescope avif libei pipewire systemd -sdl
+# ARM: the kernel's vDSO for 32-bit programs.
+llvm-core/clang llvm_targets_ARM
+llvm-core/lld llvm_targets_ARM
+llvm-core/llvm llvm_targets_ARM
+media-libs/freetype harfbuzz
+media-libs/mesa -llvm
+media-video/pipewire -X -gstreamer bluetooth pipewire-alsa sound-server
+net-firewall/nftables json
+net-misc/networkmanager -bluetooth -modemmanager -ppp tools wifi
+# Creates the directories in the empty target root.
+sys-apps/baselayout build
+sys-apps/iproute2 -iptables
+sys-apps/util-linux -python
+sys-devel/gcc -fortran -lto -sanitize
+# Mesa has its own copy, and this one fails -Werror=strict-aliasing.
+x11-libs/libdrm -video_cards_freedreno

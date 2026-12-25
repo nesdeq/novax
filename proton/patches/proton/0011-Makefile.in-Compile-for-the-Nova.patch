@@ -1,0 +1,48 @@
+Subject: [PATCH] Makefile.in: Compile for the Nova
+
+Use the system's compiler flags for the native code, and leave out debug
+information, which is stripped anyway. FEX keys its code caches on its hash,
+so the build passes one that also covers the patches.
+---
+diff --git a/Makefile.in b/Makefile.in
+index d554ddc..a8b2f3a 100644
+--- a/Makefile.in
++++ b/Makefile.in
+@@ -53,11 +53,11 @@ REDIST_DIR := ./redist
+ 
+ i386_CFLAGS    := -mstackrealign -march=nocona -mtune=core-avx2 -mfpmath=sse
+ x86_64_CFLAGS  := -mcmodel=small -march=nocona -mtune=core-avx2 -mfpmath=sse
+-aarch64_CFLAGS := -march=armv8.2-a -mtune=cortex-x3
+-arm64ec_CFLAGS := -march=armv8.2-a -mtune=cortex-x3
++aarch64_CFLAGS := -march=armv9-a+aes+sha2+sha3+i8mm+bf16+nosve -mtune=cortex-x3
++arm64ec_CFLAGS := -march=armv9-a+aes+sha2+sha3+i8mm+bf16+nosve -mtune=cortex-x3
+ 
+-CFLAGS  = -O2 -fwrapv -fno-strict-aliasing
+-CFLAGS += -ggdb -ffunction-sections -fdata-sections -fno-omit-frame-pointer
++CFLAGS  = -O3 -fwrapv -fno-strict-aliasing
++CFLAGS += -ffunction-sections -fdata-sections -fno-omit-frame-pointer
+ CFLAGS += -ffile-prefix-map=$(CCACHE_BASEDIR)=.
+ 
+ ifneq ($(SUPPRESS_WARNINGS),)
+@@ -928,8 +928,8 @@ $(eval $(call rules-cmake,fex,aarch64,windows))
+ $(eval $(call rules-cmake,fex,arm64ec,windows))
+ 
+ $(OBJ)/.fex-post-source:
+-	git -C $(SRCDIR)/FEX describe --abbrev=7 > $(FEX_SRC)/.git_describe
+-	git -C $(SRCDIR)/FEX rev-parse --short=7 HEAD > $(FEX_SRC)/.git_rev
++	echo $(FEX_VERSION) > $(FEX_SRC)/.git_describe
++	echo $(FEX_HASH) > $(FEX_SRC)/.git_rev
+ 	touch $@
+ 
+ # share contents is duplicated between FEX arm64ec and aarch64 targets - only copy one
+@@ -945,8 +945,8 @@ $(eval $(call rules-source,fex_unixlib,$(SRCDIR)/FEX/Source/Windows/UnixLib))
+ $(eval $(call rules-cmake,fex_unixlib,aarch64,unix))
+ 
+ $(OBJ)/.fex_unixlib-post-source:
+-	git -C $(SRCDIR)/FEX describe --abbrev=7 > $(FEX_UNIXLIB_SRC)/.git_describe
+-	git -C $(SRCDIR)/FEX rev-parse --short=7 HEAD > $(FEX_UNIXLIB_SRC)/.git_rev
++	echo $(FEX_VERSION) > $(FEX_UNIXLIB_SRC)/.git_describe
++	echo $(FEX_HASH) > $(FEX_UNIXLIB_SRC)/.git_rev
+ 	touch $@
+ 
+ FEX_CONFIG_JSON := $(DST_DIR)/share/fex-emu/Config.json

@@ -1,0 +1,32 @@
+[[device]]
+dt.compatible = "retroidpocket,rpnova"
+device = "retroid_pocket_nova"
+variant = "RPNova"
+friendly_name = "Retroid Pocket Nova"
+
+[inputplumber]
+# Volume up arrives through the gamepad's composite device and needs a keyboard to go to
+target_devices = ["deck-uhid", "keyboard"]
+
+[gpu_performance.driver.devfreq]
+sysfs_path = "/sys/devices/platform/soc@0/3d00000.gpu/devfreq/3d00000.gpu"
+
+[performance_profile]
+suggested_default = "Balanced"
+
+# A policy left out of a profile keeps the limits of the previous one
+[performance_profile.driver.custom.profiles.Balanced]
+cpufreq = [
+    { policy = 0, min = 307200, max = 2016000 },
+    { policy = 3, min = 499200, max = 2323200 },
+    { policy = 7, min = 595200, max = 2476800 },
+]
+unit = "novax-profile@Balanced.service"
+
+[performance_profile.driver.custom.profiles.Performance]
+cpufreq = [
+    { policy = 0, min = 307200, max = 2016000 },
+    { policy = 3, min = 499200, max = 2803200 },
+    { policy = 7, min = 595200, max = 2956800 },
+]
+unit = "novax-profile@Performance.service"

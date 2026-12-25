@@ -1,0 +1,13 @@
+[Unit]
+Description=LAVD scheduler
+ConditionPathExists=/sys/kernel/sched_ext
+
+[Service]
+Environment=LAVD=--balanced
+EnvironmentFile=-/run/novax/profile
+# Games are pinned to the large cores: short slices while a pinned task waits, and deadline order on lightly loaded cores
+ExecStart=/usr/bin/scx_lavd $LAVD --pinned-slice-us 500 --lb-local-dsq-util-pct 0
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

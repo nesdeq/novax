@@ -1,0 +1,8 @@
+abd7ee39035411d52aa5419d3634adabb5552e43a2d5e87fe8f0a174309ecbf3  https://distfiles.gentoo.org/releases/arm64/autobuilds/20261220T234601Z/stage3-arm64-systemd-20261220T234601Z.tar.xz
+71a539d93dc11fd10dbdc5a0dc1b49cd129318a8a197c4c08dd469bf8094c9af  https://distfiles.gentoo.org/snapshots/gentoo-20261223.tar.xz
+59e4a4492710120c2bbbb4308a230137d40e5c3addfda656ef443153f02c5db6  https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.4.tar.xz
+bc4c1319d24edbd228e62fa7cd351e730fcf1c9d568c497dd23609860e965960  https://repo.steampowered.com/steamrt3c/images/3c.0.20261103.268067/steam-runtime-steamrt-arm64.tar.xz
+2cfc8d5c948602e21eff8a78613e1826f2d033df9672cace87fed56e8310afb6  https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4-x86.tar.xz
+fd88fc7e537d058d7a8abf0c1ebc90c574892a466de86706a26d254710a82814  https://dl.winehq.org/wine/wine-gecko/2.47.4/wine-gecko-2.47.4-x86_64.tar.xz
+227cbeef943c71d9bbcbd9d00ea026decbc4ecfb758346f13d2a34a7fd8ecfcf  https://github.com/madewokherd/wine-mono/releases/download/wine-mono-11.3.0/wine-mono-11.3.0-arm64.tar.xz
+5032cd5bd0170d04eec5e3a856d4e7c665debf8078de3935c0543b5c7e9ca30b  https://github.com/madewokherd/xalia/releases/download/xalia-0.5.1/xalia-0.5.1-net48-arm64-mono.zip

@@ -1,0 +1,10 @@
+[Unit]
+Description=Power button for Steam
+PartOf=novax-gaming.target
+
+[Service]
+ExecStart=/usr/bin/systemd-inhibit --what=handle-power-key --mode=block --who=Steam --why="Steam handles the power button" /usr/lib/novax/power-button
+Restart=always
+
+[Install]
+WantedBy=novax-gaming.target

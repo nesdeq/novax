@@ -1,0 +1,34 @@
+[Unit]
+Description=Steam gaming mode
+Wants=dbus.socket systemd-logind.service
+After=dbus.socket systemd-logind.service systemd-user-sessions.service steamos-manager.service udisks2.service upower.service
+Conflicts=getty@tty1.service
+After=getty@tty1.service
+
+[Service]
+User=deck
+WorkingDirectory=~
+PAMName=login
+# Without a session class logind starts no user services, and the audio server is one
+Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user
+ExecStart=/usr/lib/novax/session
+Restart=always
+RestartSec=1
+RestartSteps=5
+RestartMaxDelaySec=30
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+# Windows games open a file for every synchronisation object
+LimitNOFILE=524288
+LimitMEMLOCK=infinity
+# Lepton's containers start only with this right
+LimitNICE=+0
+
+[Install]
+WantedBy=graphical.target

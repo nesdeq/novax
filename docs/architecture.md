@@ -1,0 +1,246 @@
+# novax architecture
+
+## What
+
+A source-built Gentoo Linux for the Retroid Pocket Nova. It boots from an SD card straight into Steam's gaming mode and runs x86 and native games as smoothly, responsively and efficiently as the hardware allows.
+
+| Item | Value |
+|---|---|
+| SoC | QCS8550 (SM8550): 1x Cortex-X3, 2x A715, 2x A710, 3x A510, Adreno 740 GPU |
+| Panel | 1280x960 OLED, 120 and 60 Hz |
+| Deliverable | `novax-<version>.img.xz`, flashed to an SD card |
+| Goal, Performance profile | Highest frame rate and 1% lows that hold over a long session |
+| Goal, Balanced profile | A steady target frame rate at the lowest power |
+| Goal, both | All Nova hardware works |
+
+Every package is compiled with the flags below, except these, which only exist as binaries or are used as shipped:
+
+- Steam client (Valve's native ARM64 build)
+- Vendor firmware: audio and compute DSPs, Wi-Fi, video, speaker amplifiers
+- FEX's x86 root filesystem
+- OpenABL and the vendor boot chain, which are already on the device and stay unchanged
+
+Out of scope: other devices, a desktop environment, installation to internal storage.
+
+## What limits games, and the answer to it
+
+| Limit | Answer |
+|---|---|
+| CPU speed in x86 games | Own Proton build: it bundles FEX, Wine, DXVK and VKD3D, which system packages do not reach |
+| GPU | Current Mesa (Turnip), tuned for the Adreno 740 |
+| Heat | No permanent clock locks, early fan in Performance |
+| Loading | Compressed read-only system, ext4 for games |
+| Memory | Compressed swap in RAM |
+| Input lag | gamescope directly on the display, LAVD, 120 Hz |
+| Native games | ARM64 Linux games, emulators, Android games through Valve's Lepton |
+
+## How
+
+### Boot
+
+```
+vendor firmware > OpenABL (internal storage) > SD card: boot entry > kernel > /usr/lib/novax/init > systemd > gamescope + Steam
+```
+
+- OpenABL 1.2 or later reads the boot entry from the SD card. No U-Boot, GRUB or initramfs.
+- The boot entry names the Nova device tree, so OpenABL's *Device model* setting is not needed.
+- SD, EROFS, ext4 and display drivers are built into the kernel. The DSP loader is a module, because it needs firmware from the root filesystem.
+- `/usr/lib/novax/init` runs before systemd: it creates the data partition on the first start, checks and mounts it, and puts `/var` and the changes to `/etc` in place.
+
+```
+title      novax
+version    <version>
+sort-key   novax
+linux      /novax/<version>/Image
+devicetree /novax/<version>/qcs8550-retroidpocket-rpnova.dtb
+options    root=PARTUUID=<uuid> rootfstype=erofs rootwait ro init=/usr/lib/novax/init quiet ...
+```
+
+`scripts/build-image.sh` holds the complete list of kernel arguments.
+
+### Image
+
+| Number | Partition | Format | Contents |
+|---|---|---|---|
+| 1 | boot | FAT32 | Kernel, device tree and boot entry of each installed version |
+| 2 | system A | EROFS | Read-only system |
+| 3 | system B | EROFS | Read-only system, empty until the first update |
+| 4 | data | ext4 with case-insensitive folders | `/home`, `/var` and changes to `/etc` |
+
+The image contains partitions 1 and 2. The first start creates 3 and 4 and fills the card. Writing a new image to the card keeps the data partition.
+
+SSH is on only if the boot partition contains a file `authorized_keys`. There is no password login.
+
+EROFS was the fastest read-only filesystem and ext4 the best all-round writable one in [Bootlin's SD card tests](https://bootlin.com/pub/conferences/2023/eoss/opdenacker-finding-best-block-filesystem/opdenacker-finding-best-block-filesystem.pdf). Case-insensitive folders serve Windows games.
+
+### Updates and rollback
+
+An update writes the unused system partition and adds a boot entry with a limited number of attempts (`novax-<version>+3.conf`). OpenABL counts each attempt down. When Steam's gaming mode is up, a service removes the counter. When no attempts are left, OpenABL starts the previous version.
+
+### Build
+
+```
+arm64 VM > Gentoo build root > binary packages > clean target root > image
+```
+
+- The build runs natively on arm64 in the VM defined by `vm/builder.yaml`. Nothing is compiled on the Nova.
+- The target root is assembled only from our binary packages, so no build tools or stage3 binaries end up in the image.
+- All inputs are pinned by version and checksum: stage3, Gentoo tree, overlays, kernel, patches, firmware.
+
+### Compiler flags
+
+```
+-O3 -pipe -march=armv9-a+aes+sha2+sha3+i8mm+bf16+nosve -mtune=cortex-x3
+-flto -fno-semantic-interposition
+-Werror=odr -Werror=lto-type-mismatch -Werror=strict-aliasing
+```
+
+| Choice | Reason |
+|---|---|
+| `+nosve` | Build steps run freshly compiled programs, and the build host cannot execute SVE |
+| `+aes+sha2` instead of `+crypto` | Clang's `+crypto` also enables SM4, which the build host lacks |
+| `-Werror=` group | Turns code that is unsafe under LTO into a build failure instead of a runtime bug |
+| No `-Ofast`, `-ffast-math` | They break correct floating-point results |
+| No `-funroll-loops` | Larger code, often slower |
+
+GCC builds userspace. Clang builds the kernel and what requires it, such as FEX. Rust packages use the same CPU features with LTO.
+
+**Exceptions:** flag filters in Gentoo's ebuilds stay. If a package still fails to build or fails its tests, only the flag at fault is removed, for that package only, and the evidence is recorded next to the entry. Mesa starts without LTO because upstream does not support it.
+
+### Kernel
+
+Linux 7.4 from kernel.org with the Nova's drivers ported onto it. Retroid built the device, so its sources come first and win every conflict:
+
+| Order | Source | Used for |
+|---|---|---|
+| 1 | Retroid `linux`, branch `retroidpocket/v7.3` | Device tree, panel, display pipeline, gamepad, stick LEDs, touch, fan, audio and microphone routing, Wi-Fi recovery |
+| 2 | Retroid `alsa-ucm-conf` and `audioreach-topology` | Speaker, headphone, microphone and DisplayPort audio configuration |
+| 3 | Armada, then pocknix-os | Only what Retroid lacks: rumble, gyro, suspend and power fixes, GPU fixes, FEX support, firmware files |
+
+- **Device tree:** Retroid's. The one in 7.4 is older and lacks the panel, gamepad, stick LEDs and internal microphones. Its low-power modes for voltage regulators are a tuning candidate.
+- **Patches:** `kernel/patches/series` lists each one with its source and reason. A patch is dropped once upstream contains it.
+- **Firmware:** files use the names in Retroid's device tree. The gyro's sensor data is pinned together with the audio DSP firmware it was captured with.
+- **Configuration:** only what the Nova uses. 512-CPU support, NUMA, KVM and hibernation are removed. `sched_ext`, BTF, ftrace, debugfs and the energy model stay, because `scx_lavd` needs them. Binder stays for Android games.
+- **Page size:** 4K, because x86 programs need it.
+- **Optimization:** Clang ThinLTO, `-O3` and `-mtune=cortex-x3`.
+
+### Power profiles
+
+Two profiles, switched in Steam's performance menu through steamos-manager. It applies the CPU limits and starts `novax-profile@<name>`, which sets the rest and reads every value back. Balanced is the default.
+
+| Setting | Balanced | Performance |
+|---|---|---|
+| CPU scheduler | `scx_lavd --balanced` | `scx_lavd --performance` |
+| CPU governor | `schedutil`, up to 2016, 2323 and 2477 MHz (small, large and prime cores) | `schedutil`, full range: 2016, 2803 and 2957 MHz |
+| GPU governor | `simple_ondemand`, 124.8 to 680 MHz, load checked every 50 ms | `simple_ondemand`, 124.8 to 680 MHz, load checked every 16 ms |
+| Fan | Retroid's temperature points | Same levels 10 °C earlier |
+| Wi-Fi power save | on | off |
+
+- Clocks are never locked to the maximum: a locked CPU takes heat budget from the GPU and the reverse.
+- These are start values. Step 7 sets the final ones from measurements on the Nova.
+- The kernel controls the fan from CPU and GPU temperature. A profile only moves the temperature points.
+- The frame rate limit is set per game in Steam, which offers it for both profiles.
+- Same in both: interrupts on cores 0 to 2, zram with zstd, realtime priority for display and audio threads (the kernel's default for interrupt threads, `--rt` for gamescope, rtkit for PipeWire).
+- Left alone in both: the `schedutil` rate limit, because LAVD sets the CPU frequency targets, and PCIe power saving, because only Wi-Fi uses PCIe and has its own setting.
+- The kernel's thermal limits stay active in both, and nothing is overclocked.
+
+### Gaming stack
+
+Mesa (Turnip Vulkan, Freedreno OpenGL), gamescope, PipeWire, InputPlumber, MangoHud, steamos-manager, scx, FEX, Steam ARM64, Proton, Lepton, systemd.
+
+- systemd starts gamescope with Steam in gaming mode (Big Picture) at boot. This is the only graphical session: no desktop environment and no display manager is installed.
+- Our Proton build is offered in Steam next to Valve's, per game or as the default. Nothing presets it, because it needs a runtime from Valve that Steam has to install first.
+- Android games run in Lepton, which Steam installs. The system adds what Lepton expects from it:
+  - Mesa and Fossilize for Android, built by the package `lepton-guest`
+  - Steam's virtual controllers, passed into the container by Podman's own configuration
+  - Android settings under `/usr/share/guestos/android`. They also turn off Android's adb server, which would accept connections from the network without a key.
+
+## Steps and gates
+
+Steps run in this order. A step starts only when the previous gate has passed. A failure is fixed in the step that caused it, and every gate from that step on is run again. Steps 1 to 5 run on the build host, 6 to 8 need the Nova.
+
+### 1. Build host
+
+Create the VM and unpack the Gentoo stage3.
+
+**Gate**
+- [ ] The stage3 signature and checksum verify
+- [ ] The VM reports every CPU feature named in the flags
+- [ ] A test program built with the full flags runs correctly in the VM
+
+### 2. Kernel
+
+Port the drivers to Linux 7.4, write the configuration, collect the firmware.
+
+**Gate**
+- [ ] Kernel, modules and device tree compile, and the port adds no new warnings
+- [ ] Every device in Retroid's device tree has its driver enabled
+- [ ] Every firmware file named in the device tree is present with its checksum
+- [ ] Every patch is listed with its source commit and reason
+
+### 3. System
+
+Rebuild the toolchain with the target flags, then every package, and assemble the target root.
+
+**Gate**
+- [ ] No failed packages, and none taken from an external binary host
+- [ ] Every package records the target flags or is listed as an exception with evidence
+
+### 4. Gaming stack
+
+Build graphics, audio, input, FEX, Proton, the gaming session, `scx_lavd` and the power profiles.
+
+**Gate**
+- [ ] No desktop environment, display manager or second session is installed
+- [ ] An x86 test program runs through FEX, and a Windows test program through Proton
+- [ ] Both profiles name every performance control or record why one stays unchanged
+
+### 5. Image
+
+Assemble, compress and check the image.
+
+**Gate**, tested by `scripts/check-image.sh`
+- [ ] The system partition mounts, and its services start in a container without failures that are not caused by missing Nova hardware
+- [ ] Boot entry, kernel, device tree and partition IDs match
+- [ ] The first start creates system B and a data partition that fills a larger disk, and a reflash keeps the data
+- [ ] The image contains no default password, keys, credentials or build-machine details
+
+### 6. First boot on the Nova
+
+**Gate**
+- [ ] The device boots straight into Steam's gaming mode without a keyboard
+- [ ] Display at 120 and 60 Hz, brightness, touch
+- [ ] Buttons including the two on the back, sticks, triggers, rumble, gyro, stick LEDs
+- [ ] Speakers, headphones, internal and headset microphone
+- [ ] Wi-Fi with full throughput with power saving on and off, Bluetooth, USB, DisplayPort picture and sound
+- [ ] GPU acceleration on Turnip and hardware video decoding
+- [ ] Charging, battery level, fan, suspend and resume
+- [ ] Memory bandwidth and power rails drop when idle: `dmesg` names the devices without a driver as forced to `sync_state()`, and `/sys/kernel/debug/interconnect/interconnect_summary` follows the load
+- [ ] `scx_lavd` is active, and both profiles read back correctly after boot, resume and a switch in Steam
+- [ ] A Windows, a native ARM64 and an Android game start and play with sound and controls
+- [ ] While an Android game runs, port 5555 is closed to the network
+- [ ] Our Proton works as Steam's default tool
+- [ ] Internal storage is unchanged
+
+### 7. Tuning on the Nova
+
+Compare novax builds with each other in fixed game scenes. Change one thing at a time, and measure once the temperature is steady. Candidates:
+
+- Profile values, including a raised CPU and GPU minimum, GPU governor thresholds and realtime priorities
+- `scx_lavd` options and memory page sizes
+- Mesa LTO, Armada's Mesa patches that keep mutable images compressed (UBWC), PGO with profiles recorded on the Nova
+- SD card read-ahead and EROFS cluster size
+- Regulator low-power modes, and the lowest CPU frequency during suspend
+
+**Gate, for each change**
+- [ ] It improves at least one metric by more than the run-to-run spread, and worsens none by more than that
+- [ ] The step 6 gate still passes; otherwise the change is reverted
+
+### 8. Release
+
+Rebuild everything from a clean state.
+
+**Gate**
+- [ ] The image is built only from pinned inputs, starting from an empty build root
+- [ ] An update from the previous image works, and a broken update rolls back by itself
+- [ ] Before any public release: redistribution rights for Steam, Proton and the firmware are confirmed, or those parts are downloaded on first boot
