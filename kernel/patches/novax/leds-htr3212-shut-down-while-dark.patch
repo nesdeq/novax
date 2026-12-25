@@ -1,0 +1,80 @@
+Subject: [PATCH] leds: htr3212: shut the chip down while it is dark
+
+Both chips ran all the time although nothing lights them. Leave a chip in
+shutdown while all its channels are off.
+---
+diff --git a/drivers/leds/leds-htr3212.c b/drivers/leds/leds-htr3212.c
+index 1673fe2..2f703a2 100644
+--- a/drivers/leds/leds-htr3212.c
++++ b/drivers/leds/leds-htr3212.c
+@@ -40,7 +40,8 @@ struct htr3212_priv {
+ 	struct gpio_desc *sdb;
+ 	struct regulator *vdd;
+ 	struct regmap *regmap;
+-	struct mutex lock;
++	struct mutex lock; /* protects lit and the order of the writes */
++	unsigned long lit;
+ 	struct htr3212_led_data leds[HTR3212_CHANNELS];
+ 	unsigned int num_leds;
+ };
+@@ -51,9 +52,7 @@ static int htr3212_write(struct htr3212_priv *priv, u8 reg, u8 val)
+ 
+ 	dev_dbg(priv->dev, "writing register 0x%02X=0x%02X", reg, val);
+ 
+-	mutex_lock(&priv->lock);
+ 	ret = regmap_write(priv->regmap, reg, val);
+-	mutex_unlock(&priv->lock);
+ 	if (ret) {
+ 		dev_err(priv->dev,
+ 			"register write to 0x%02X failed (error %d)",
+@@ -67,6 +66,8 @@ static int htr3212_brightness_set(struct led_classdev *led_cdev,
+ {
+ 	const struct htr3212_led_data *led_data =
+ 		container_of(led_cdev, struct htr3212_led_data, cdev);
++	struct htr3212_priv *priv = led_data->priv;
++	unsigned long lit;
+ 	u8 pwm_register_offset;
+ 	int ret;
+ 
+@@ -74,13 +75,29 @@ static int htr3212_brightness_set(struct led_classdev *led_cdev,
+ 
+ 	pwm_register_offset = led_data->channel - 1;
+ 
+-	ret = htr3212_write(led_data->priv,
++	guard(mutex)(&priv->lock);
++
++	lit = priv->lit;
++	__assign_bit(pwm_register_offset, &lit, brightness);
++
++	if (lit && !priv->lit) {
++		ret = htr3212_write(priv, HTR3212_SHUTDOWN, 0x01);
++		if (ret)
++			return ret;
++	}
++
++	ret = htr3212_write(priv,
+ 			       HTR3212_PWM_REGISTER_BASE + pwm_register_offset,
+ 			       brightness);
+ 	if (ret)
+ 		return ret;
+ 
+-	return htr3212_write(led_data->priv, HTR3212_PWM_UPDATE, 0x00);
++	ret = htr3212_write(priv, HTR3212_PWM_UPDATE, 0x00);
++	if (ret)
++		return ret;
++
++	priv->lit = lit;
++	return lit ? 0 : htr3212_write(priv, HTR3212_SHUTDOWN, 0x00);
+ }
+ 
+ static int htr3212_reset_regs(struct htr3212_priv *priv)
+@@ -126,7 +143,8 @@ static int htr3212_init_regs(struct htr3212_priv *priv)
+ 	if (ret)
+ 		return ret;
+ 
+-	return 0;
++	/* The chip only runs while a channel is lit */
++	return priv->lit ? 0 : htr3212_write(priv, HTR3212_SHUTDOWN, 0x00);
+ }
+ 
+ static int htr3212_parse_child_dt(const struct device *dev,

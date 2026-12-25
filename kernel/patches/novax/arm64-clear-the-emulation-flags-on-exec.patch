@@ -1,0 +1,30 @@
+Subject: [PATCH] arm64: clear the emulation flags on exec
+
+FEX turns the emulation of unaligned atomics and the 32 bit input layout
+on for its own process. A native program that it started inherited both
+and got input events in the wrong size.
+---
+diff --git a/arch/arm64/kernel/process.c b/arch/arm64/kernel/process.c
+index 243d9e3..f6935f4 100644
+--- a/arch/arm64/kernel/process.c
++++ b/arch/arm64/kernel/process.c
+@@ -348,6 +348,7 @@ void flush_thread(void)
+ 	flush_tagged_addr_state();
+ 	flush_poe();
+ 	flush_gcs();
++	set_unalign_atomic_ctl(0);
+ }
+ 
+ void exit_thread(struct task_struct *tsk)
+diff --git a/fs/exec.c b/fs/exec.c
+index 8d2b14e..dff9b9b 100644
+--- a/fs/exec.c
++++ b/fs/exec.c
+@@ -1232,6 +1232,7 @@ int begin_new_exec(struct linux_binprm * bprm)
+ 
+ 	me->flags &= ~(PF_RANDOMIZE | PF_FORKNOEXEC |
+ 					PF_NOFREEZE | PF_NO_SETAFFINITY);
++	me->compat_input = false;
+ 	flush_thread();
+ 	me->personality &= ~bprm->per_clear;
+ 

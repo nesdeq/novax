@@ -35,7 +35,7 @@ index 2976ab3..23ac8ac 100644
 +		!(inst->fw_caps[DISPLAY_DELAY_ENABLE].flags & CAP_FLAG_CLIENT_SET);
 +}
 +
- static bool iris_dec_decode_order(struct iris_inst *inst)
+ bool iris_dec_decode_order(struct iris_inst *inst)
  {
 -	return inst->domain == DECODER &&
 -		inst->fw_caps[DISPLAY_DELAY_ENABLE].value &&

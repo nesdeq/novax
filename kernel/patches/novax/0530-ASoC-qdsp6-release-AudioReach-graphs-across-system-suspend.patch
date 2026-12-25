@@ -24,7 +24,7 @@ Signed-off-by: virtudude <virtudude@protonmail.com>
 [ported: every playback port starts in prepare here, not only MI2S]
 ---
 diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
-index 3dcbaa64f..29dc077cc 100644
+index 3dcbaa6..4d7feff 100644
 --- a/sound/soc/qcom/qdsp6/q6apm-dai.c
 +++ b/sound/soc/qcom/qdsp6/q6apm-dai.c
 @@ -199,7 +199,7 @@ static void q6apm_dai_reserved_mem_release(void *data)
@@ -45,14 +45,17 @@ index 3dcbaa64f..29dc077cc 100644
  				 SNDRV_PCM_INFO_NO_REWINDS | SNDRV_PCM_INFO_SYNC_APPLPTR |
  				 SNDRV_PCM_INFO_BATCH),
  	.formats =              (SNDRV_PCM_FMTBIT_S16_LE | SNDRV_PCM_FMTBIT_S24_LE),
-@@ -320,6 +320,19 @@ static void event_handler_compr(uint32_t opcode, uint32_t token,
+@@ -320,6 +320,22 @@ static void event_handler_compr(uint32_t opcode, uint32_t token,
  	}
  }
  
 +static void q6apm_dai_release_graph(struct q6apm_dai_rtd *prtd, int stream)
 +{
-+	if (prtd->state)
++	if (prtd->state) {
++		/* A read that ends during the stop must not queue the next one */
++		prtd->state = Q6APM_STREAM_STOPPED;
 +		q6apm_graph_stop(prtd->graph);
++	}
 +	q6apm_free_fragments(prtd->graph, stream);
 +	q6apm_graph_close(prtd->graph);
 +	prtd->graph = NULL;
@@ -65,7 +68,7 @@ index 3dcbaa64f..29dc077cc 100644
  static int q6apm_dai_prepare(struct snd_soc_component *component,
  			     struct snd_pcm_substream *substream)
  {
-@@ -334,6 +347,21 @@ static int q6apm_dai_prepare(struct snd_soc_component *component,
+@@ -334,6 +350,21 @@ static int q6apm_dai_prepare(struct snd_soc_component *component,
  	if (!pdata)
  		return -EINVAL;
  
@@ -87,18 +90,21 @@ index 3dcbaa64f..29dc077cc 100644
  	if (!prtd || !prtd->graph) {
  		dev_err(dev, "%s: private data null or audio client freed\n", __func__);
  		return -EINVAL;
-@@ -349,8 +377,10 @@ static int q6apm_dai_prepare(struct snd_soc_component *component,
+@@ -348,9 +379,12 @@ static int q6apm_dai_prepare(struct snd_soc_component *component,
+ 	if (prtd->state) {
  		/* clear the previous setup if any  */
  		q6apm_graph_stop(prtd->graph);
- 		q6apm_free_fragments(prtd->graph, substream->stream);
+-		q6apm_free_fragments(prtd->graph, substream->stream);
 +		prtd->state = Q6APM_STREAM_IDLE;
  	}
++	/* A prepare that failed leaves fragments of its period size behind */
++	q6apm_free_fragments(prtd->graph, substream->stream);
  
 +	prtd->queue_ptr = 0;
  	prtd->last_pos_index = 0;
  	prtd->pcm_count = snd_pcm_lib_period_bytes(substream);
  	if (q6apm_is_graph_in_push_pull_mode(prtd->graph)) {
-@@ -426,6 +456,10 @@ static int q6apm_dai_ack(struct snd_soc_component *component, struct snd_pcm_sub
+@@ -426,6 +460,10 @@ static int q6apm_dai_ack(struct snd_soc_component *component, struct snd_pcm_sub
  	struct q6apm_dai_rtd *prtd = runtime->private_data;
  	int i, ret = 0, avail_periods;
  
@@ -109,7 +115,7 @@ index 3dcbaa64f..29dc077cc 100644
  	if (q6apm_is_graph_in_push_pull_mode(prtd->graph))
  		return 0;
  
-@@ -573,14 +607,8 @@ static int q6apm_dai_close(struct snd_soc_component *component,
+@@ -573,14 +611,8 @@ static int q6apm_dai_close(struct snd_soc_component *component,
  	struct snd_pcm_runtime *runtime = substream->runtime;
  	struct q6apm_dai_rtd *prtd = runtime->private_data;
  
@@ -126,7 +132,7 @@ index 3dcbaa64f..29dc077cc 100644
  	kfree(prtd);
  	runtime->private_data = NULL;
  
-@@ -594,6 +622,9 @@ static snd_pcm_uframes_t q6apm_dai_pointer(struct snd_soc_component *component,
+@@ -594,6 +626,9 @@ static snd_pcm_uframes_t q6apm_dai_pointer(struct snd_soc_component *component,
  	struct q6apm_dai_rtd *prtd = runtime->private_data;
  	snd_pcm_uframes_t ptr;
  
@@ -136,7 +142,7 @@ index 3dcbaa64f..29dc077cc 100644
  	if (q6apm_is_graph_in_push_pull_mode(prtd->graph)) {
  		int retries = 10;
  		uint32_t index, fc1, fc2;
-@@ -1171,6 +1202,73 @@ static const struct snd_compress_ops q6apm_dai_compress_ops = {
+@@ -1171,6 +1206,73 @@ static const struct snd_compress_ops q6apm_dai_compress_ops = {
  	.copy		= q6apm_compr_copy,
  };
  
@@ -210,7 +216,7 @@ index 3dcbaa64f..29dc077cc 100644
  static const struct snd_soc_component_driver q6apm_fe_dai_component = {
  	.name		= DRV_NAME,
  	.open		= q6apm_dai_open,
-@@ -1334,6 +1432,7 @@ static struct platform_driver q6apm_dai_platform_driver = {
+@@ -1334,6 +1436,7 @@ static struct platform_driver q6apm_dai_platform_driver = {
  	.driver = {
  		.name = "q6apm-dai",
  		.of_match_table = of_match_ptr(q6apm_dai_device_id),
@@ -219,7 +225,7 @@ index 3dcbaa64f..29dc077cc 100644
  	.probe = q6apm_dai_probe,
  };
 diff --git a/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c b/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
-index 535c1e309..1edd71589 100644
+index 535c1e3..1edd715 100644
 --- a/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
 +++ b/sound/soc/qcom/qdsp6/q6apm-lpass-dais.c
 @@ -30,6 +30,8 @@ struct q6apm_dai_priv_data {

@@ -1,0 +1,108 @@
+Subject: [PATCH] media: iris: set capture up again after a restart
+
+The firmware reports an unchanged sequence only once in a session. A
+client that restarts both queues, as Chromium does after each seek and
+loop, waited for a second report forever. Remember the sequence for the
+life of the session, and set a waiting capture queue up as soon as the
+input streams.
+
+Buffers from before the sequence can be smaller than its pictures. Keep
+waiting if the client listens for source changes, because it returns with
+larger ones, and report an error otherwise.
+---
+diff --git a/drivers/media/platform/qcom/iris/iris_instance.h b/drivers/media/platform/qcom/iris/iris_instance.h
+index fa0219f..4e69b6d 100644
+--- a/drivers/media/platform/qcom/iris/iris_instance.h
++++ b/drivers/media/platform/qcom/iris/iris_instance.h
+@@ -59,7 +59,7 @@ struct iris_hfi_session_ops;
+  * @codec: codec type
+  * @last_buffer_dequeued: a flag to indicate that last buffer is sent by driver
+  * @drc_wq: woken when IRIS_INST_SUB_DRC_LAST is set or the session fails
+- * @seq_seen: firmware has reported the sequence since input streaming started
++ * @seq_seen: firmware has reported a sequence in this session
+  * @capture_deferred: capture is streaming but not yet set up in firmware
+  * @early_capture: client started capture before the first sequence
+  * @src_change_subscribed: client subscribed to V4L2_EVENT_SOURCE_CHANGE
+diff --git a/drivers/media/platform/qcom/iris/iris_vdec.c b/drivers/media/platform/qcom/iris/iris_vdec.c
+index 4281070..50f1c91 100644
+--- a/drivers/media/platform/qcom/iris/iris_vdec.c
++++ b/drivers/media/platform/qcom/iris/iris_vdec.c
+@@ -17,9 +17,24 @@
+ 
+ #define DEFAULT_CODEC_ALIGNMENT 16
+ 
++/* Buffers queued before the sequence was known have the size the client guessed */
++static bool iris_vdec_capture_buffers_fit(struct iris_inst *inst)
++{
++	u32 size = iris_get_buffer_size(inst, BUF_OUTPUT);
++	struct v4l2_m2m_buffer *buffer;
++
++	v4l2_m2m_for_each_dst_buf(inst->m2m_ctx, buffer) {
++		if (vb2_plane_size(&buffer->vb.vb2_buf, 0) < size)
++			return false;
++	}
++
++	return true;
++}
++
+ static void iris_vdec_deferred_capture_work(struct work_struct *work)
+ {
+ 	struct iris_inst *inst = container_of(work, struct iris_inst, deferred_capture_work);
++	bool fit;
+ 	int ret;
+ 
+ 	/* ctx_q_lock is the queues' lock, so STREAMON/STREAMOFF cannot interleave */
+@@ -28,8 +43,13 @@ static void iris_vdec_deferred_capture_work(struct work_struct *work)
+ 	if (!inst->capture_deferred || inst->state != IRIS_INST_INPUT_STREAMING)
+ 		goto unlock;
+ 
++	/* A client told of the source change comes back with larger buffers */
++	fit = iris_vdec_capture_buffers_fit(inst);
++	if (!fit && inst->src_change_subscribed)
++		goto unlock;
++
+ 	inst->capture_deferred = false;
+-	ret = iris_vdec_streamon_output(inst);
++	ret = fit ? iris_vdec_streamon_output(inst) : -EINVAL;
+ 	if (!ret)
+ 		ret = iris_queue_internal_deferred_buffers(inst, BUF_DPB);
+ 	if (!ret)
+@@ -434,9 +454,6 @@ int iris_vdec_streamon_input(struct iris_inst *inst)
+ {
+ 	int ret;
+ 
+-	if (inst->state == IRIS_INST_INIT)
+-		inst->seq_seen = false;
+-
+ 	ret = iris_set_properties(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE);
+ 	if (ret)
+ 		return ret;
+@@ -461,7 +478,15 @@ int iris_vdec_streamon_input(struct iris_inst *inst)
+ 
+ 	inst->frame_counter = 0;
+ 
+-	return iris_process_streamon_input(inst);
++	ret = iris_process_streamon_input(inst);
++	if (ret)
++		return ret;
++
++	/* The firmware reports an unchanged sequence only once per session */
++	if (inst->capture_deferred && inst->seq_seen)
++		schedule_work(&inst->deferred_capture_work);
++
++	return 0;
+ }
+ 
+ int iris_vdec_streamon_output(struct iris_inst *inst)
+@@ -486,9 +511,8 @@ int iris_vdec_streamon_output(struct iris_inst *inst)
+ 	 * setup until the sequence is known; iris_vdec_deferred_capture_work()
+ 	 * finishes it.
+ 	 */
+-	if (inst->core->iris_firmware_data->defer_capture_until_seq &&
+-	    (inst->state == IRIS_INST_INIT ||
+-	     (inst->state == IRIS_INST_INPUT_STREAMING && !inst->seq_seen))) {
++	if (inst->core->iris_firmware_data->defer_capture_until_seq && !inst->seq_seen &&
++	    (inst->state == IRIS_INST_INIT || inst->state == IRIS_INST_INPUT_STREAMING)) {
+ 		inst->capture_deferred = true;
+ 		return 0;
+ 	}

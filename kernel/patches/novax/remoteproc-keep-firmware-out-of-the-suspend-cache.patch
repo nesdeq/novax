@@ -1,0 +1,47 @@
+Subject: [PATCH] remoteproc: keep firmware out of the suspend cache
+
+Before each sleep the kernel reads every firmware that a device has
+requested into memory again. For the audio DSP that is 28 MB that nothing
+uses, because the DSP keeps running. A request without a device is not
+cached.
+---
+diff --git a/drivers/remoteproc/qcom_q6v5_pas.c b/drivers/remoteproc/qcom_q6v5_pas.c
+index e7dfad2..09b207f 100644
+--- a/drivers/remoteproc/qcom_q6v5_pas.c
++++ b/drivers/remoteproc/qcom_q6v5_pas.c
+@@ -270,7 +270,8 @@ static int qcom_pas_load(struct rproc *rproc, const struct firmware *fw)
+ 		qcom_pas_shutdown(pas->lite_dtb_pas_id);
+ 
+ 	if (pas->dtb_pas_id) {
+-		ret = request_firmware(&pas->dtb_firmware, pas->dtb_firmware_name, pas->dev);
++		/* Without a device, like the main image in the remoteproc core */
++		ret = request_firmware(&pas->dtb_firmware, pas->dtb_firmware_name, NULL);
+ 		if (ret) {
+ 			dev_err(pas->dev, "request_firmware failed for %s: %d\n",
+ 				pas->dtb_firmware_name, ret);
+diff --git a/drivers/remoteproc/remoteproc_core.c b/drivers/remoteproc/remoteproc_core.c
+index 23f8539..aa8c9c7 100644
+--- a/drivers/remoteproc/remoteproc_core.c
++++ b/drivers/remoteproc/remoteproc_core.c
+@@ -1790,8 +1790,8 @@ static int rproc_boot_recovery(struct rproc *rproc)
+ 	/* generate coredump */
+ 	rproc->ops->coredump(rproc);
+ 
+-	/* load firmware */
+-	ret = request_firmware(&firmware_p, rproc->firmware, dev);
++	/* load firmware, without a device: it stays out of the suspend cache */
++	ret = request_firmware(&firmware_p, rproc->firmware, NULL);
+ 	if (ret < 0) {
+ 		dev_err(dev, "request_firmware failed: %d\n", ret);
+ 		return ret;
+@@ -1942,8 +1942,8 @@ int rproc_boot(struct rproc *rproc)
+ 	} else {
+ 		dev_info(dev, "powering up %s\n", rproc->name);
+ 
+-		/* load firmware */
+-		ret = request_firmware(&firmware_p, rproc->firmware, dev);
++		/* load firmware, without a device: it stays out of the suspend cache */
++		ret = request_firmware(&firmware_p, rproc->firmware, NULL);
+ 		if (ret < 0) {
+ 			dev_err(dev, "request_firmware failed: %d\n", ret);
+ 			goto downref_rproc;

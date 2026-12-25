@@ -29,8 +29,7 @@ retroid/20-45c6db42e.patch  # Device tree of the Nova
 # Display and GPU
 armada/0002-qcom-dispcc-sm8550-Fix-disp_cc_mdss_mdp_clk_src.patch  # The display clock could not switch its source while that was off
 armada/0004-drm-msm-a6xx-Enable-IFPC-on-Adreno-740.patch  # The GPU powers down between frames
-armada/0010-msm-resource-cleanup.patch  # One failed mode change blocked display hardware until reboot
-armada/0048-drm-msm-dsi-reparent-byte-pixel-src-to-xo-on-disable.patch  # Panel clocks stay on a running source when the panel is off
+armada/0010-msm-resource-cleanup.patch  # An output that was switched off left its mixers and fetch pipes programmed
 armada/0049-drm-msm-dpu-panel-opt-in-8bpc-dither.patch  # No visible steps in dark gradients on the 8 bit panel
 armada/0068-drm-msm-dpu-lutdma-dspp-igc-gamut.patch  # Color correction in the display hardware instead of the GPU
 armada/0069-dt-bindings-display-msm-dpu-lutdma-reg.patch  # Binding for 0068
@@ -46,7 +45,6 @@ armada/0505-msm_gem-lock-before-put_iova_spaces.patch  # Two threads that free t
 armada/0120-20250728_konradybcio_gpu_cc_power_requirements_reality_check.patch  # Names the power supplies that the GPU's clock controller needs
 pocknix/1124-drm-msm-dpu-keep-the-dspps-while-the-crtc-is-enabled.patch  # Changing colors no longer restarts the panel, which could freeze the picture
 novadeck/0225-drm-msm-gem-deal-with-partial-mmaps-in-fault-path.patch  # A program that had unmapped part of a GPU buffer got the wrong pages
-novadeck/0265-drm-msm-a6xx-drop-the-boot-bus-vote-once-the-gmu-votes-bandwidth.patch  # Memory ran at its top clock whenever the GPU was on
 novadeck/0290-drm-msm-fix-fence-rollover-and-stale-deadline.patch  # After its first 256 jobs the GPU no longer raised its clock for a frame that ran late
 novadeck/0397-drm-msm-dpu-count-the-pending-frame-before-kicking-it-off.patch  # A video mode display could stay fully powered on a still picture
 portare/1126-drm-msm-dp-one-runtime-pm-reference-while-plugged.patch  # 60000 interrupts a second after a monitor was unplugged
@@ -68,7 +66,7 @@ armada/1008-HID-uhid-read-the-output-queue-under-qlock.patch  # Steam lost the v
 armada/1000-input-misc-qcom-hv-haptics-sm8750.patch  # Driver of the vibration motor
 armada/1001-input-qcom-haptics-update-assign-str.patch  # Makes 1000 compile
 armada/1001-haptics-driver-support-periodic-sine-and-fixes.patch  # Accepts the effect type and strength changes that games send
-armada/1004-input-haptics-stop-zero-amplitude-immediately.patch  # Removes a tap five seconds after rumble
+armada/1004-input-haptics-stop-zero-amplitude-immediately.patch  # A program that uses the motor directly felt a tap five seconds after rumble
 
 # USB-C
 armada/0627-phy-qcom-qmp-combo-leave-the-USB-PCS-alone-in-DP-only-mode.patch  # USB works again after sleep with a monitor connected
@@ -81,8 +79,7 @@ pocknix/1154-usb-dwc3-qcom-defer-VBUS-override-update-during-system-suspend.patc
 
 # SoC, power and suspend
 armada/0569-soc-qcom-smp2p-reset-inbound-state-only-on-restart.patch  # The gyro caused false interrupts several times a second
-armada/0504-mailbox-qcom-ipcc-mask-summary-irq-for-suspend-to-ram.patch  # Battery messages stopped the device from falling asleep
-armada/0204-thermal-qcom-tsens-mask-lower-threshold-irqs-across-suspend.patch  # Cooling down stopped the device from falling asleep
+armada/0204-thermal-qcom-tsens-mask-lower-threshold-irqs-across-suspend.patch  # Cooling down raised the same interrupt again and again on the way to sleep
 armada/0573-nvmem-qcom-spmi-sdam-register-the-whole-register-range.patch  # The clock did not start
 armada/0512-PCI-qcom-skip-L23-ready-poll-on-SM8550.patch  # The device froze on the way to sleep
 armada/0522-PCI-host-common-let-only-endpoints-veto-d3cold.patch  # The Wi-Fi's PCIe controller turns off during sleep
@@ -90,12 +87,11 @@ armada/0523-regulator-qcom-rpmh-add-suspend-state-support.patch  # Voltage regul
 armada/0524-regulator-core-apply-mem-state-for-s2idle.patch  # Same for the sleep state that is used here
 armada/0525-regulator-core-log-missing-suspend-configuration-at-debug.patch  # Without it 0523 logs a line for every regulator at each sleep
 armada/0526-regulator-apply-state-mem-in-s2idle-only-for-opted-in-drivers.patch  # Limits 0524 to this regulator driver
-armada/0122-interconnect__qcom__sm8550__Enable_QoS_configuration.patch  # Memory priorities for display, GPU and CPU
+armada/0122-interconnect__qcom__sm8550__Enable_QoS_configuration.patch  # Memory priorities for display, GPU and I/O
 armada/0901-power-supply-qcom-battmgr-fix-charge-unit.patch  # Steam gets the battery's capacity
 armada/0902-power-supply-qcom-battmgr-expose-charge-now.patch  # Steam can estimate the remaining time
-armada/0903-power-supply-qcom-battmgr-expose-the-charge-current-limit.patch  # Playing on the charger without charging the battery
 armada/0904-power-supply-qcom-battmgr-report-charge-threshold-set-failures.patch  # A charge limit that the firmware refuses is reported
-pocknix/1019-thermal-qcom-tsens-skip-sm8550-uplow-wake-irq.patch  # Small temperature changes woke the device
+pocknix/1019-thermal-qcom-tsens-skip-sm8550-uplow-wake-irq.patch  # Every temperature threshold woke the device, now only the critical one does
 pocknix/1061-of-property-honor-iommu-cells-in-iommu-map-devlinks.patch  # The Wi-Fi's PCIe controller waited for unrelated devices
 pocknix/1080-input-pm8941-pwrkey-do-not-report-the-wake-press.patch  # The press that wakes the device sent it back to sleep
 
@@ -109,7 +105,6 @@ novadeck/1085-scsi-ufs-qcom-power-the-phy-back-on-only-if-it-was-powered-off.pat
 # Wi-Fi and Bluetooth
 armada/1020-wifi-ath12k-send-the-computed-scan-priority-to-the-f.patch  # Reconnecting after sleep takes 1 second instead of 4 to 8
 armada/1021-wifi-ath12k-convert-scan-timeout-to-wiphy-delayed-work.patch  # Deadlock when Wi-Fi is turned off during a scan
-armada/0501-ROCKNIX-fix-wifi-and-bt-mac.patch  # Fixed addresses, made from the chip's serial number
 pocknix/1138-wifi-ath12k-send-station-power-save-changes-to-firmware.patch  # The profiles' Wi-Fi power saving had no effect
 pocknix/1139-wifi-ath12k-dont-count-a-vdev-restart-as-a-started-vdev.patch  # Wi-Fi stalled for seconds after the access point changed its bandwidth
 novadeck/1007-bluetooth-hci-qca-reset-the-in-band-sleep-state-on-power-off.patch  # Bluetooth could stay dead after it was switched off and on
@@ -126,7 +121,6 @@ armada/1033-media-iris-add-decoder-display-delay-controls.patch  # Lets a stream
 armada/1034-media-iris-decode-in-stage-1-for-decode-order.patch  # Lower delay for 1033
 armada/1035-media-iris-run-decode-order-sessions-at-the-highest-clock.patch  # Lower delay for 1033
 armada/1036-media-iris-only-rescale-decoder-power-on-bitstream-queue.patch  # Memory clock no longer jumps with every frame
-armada/1037-media-iris-decode-in-stage-1-at-the-top-clock-by-default.patch  # Low delay for Steam Remote Play, which does not ask for it
 armada/1370-media-iris-a-resolution-change-last-buffer-is-not-an-error.patch  # Steam Remote Play restarted the decoder at every frame
 armada/1038-media-iris-allow-larger-capture-buffer-pools-on-HFI-gen2.patch  # Needed by the VA-API driver
 armada/1040-media-iris-preserve-timestamps-on-error-buffers.patch  # Needed by the VA-API driver
@@ -140,14 +134,11 @@ novadeck/1094-media-iris-set-capture-up-once-the-sequence-is-known.patch  # Need
 novadeck/1102-media-iris-drain-resolution-changes-and-signal-eos-at-the-real-end.patch  # A change of the resolution ended the video
 novadeck/1103-media-iris-harden-the-decoder-error-paths.patch  # Kernel warnings and use of freed memory after a failed decode
 novadeck/1109-media-iris-keep-the-m2m-context-until-the-session-is-closed.patch  # Crash if the firmware answers while a player closes
-novadeck/1123-media-iris-gen2-holds-an-early-capture-until-the-first-sequence.patch  # Steam Remote Play could end or stall at the first picture
+novadeck/1123-media-iris-gen2-holds-an-early-capture-until-the-first-sequence.patch  # Steam Remote Play could end or stall at the first picture, and gets low delay without asking for it
 
 # Audio
 armada/0623-arm64-dts-qcom-sm8550-sm8650-add-the-ADSP-FastRPC-remote-heap.patch  # The gyro's program on the audio DSP needs this memory
-armada/0535-misc-fastrpc-fix-use-after-free-of-fastrpc_user-in-dma-buf-ops.patch  # Shutting down could crash when the gyro's program ends
 armada/0064-ASoC-wcd-mbhc-clear-stale-jack-report-on-mechanical-removal.patch  # Speakers could stay silent after headphones were unplugged
-armada/0200-ASoC-wcd938x-add-DMIC-DAPM-inputs.patch  # Completes the path of the internal microphones
-armada/0304-ASoC-wcd938x-treat-failed-zdet-ramp-as-floating.patch  # A failed measurement made headphones mono
 armada/0083-ASoC-wcd-clsh-run-the-class-H-start-up-only-once.patch  # Headphones distorted at high volume
 armada/0084-ASoC-wcd-common-skip-the-interrupt-loop-without-a-regmap.patch  # Crash in the headphone codec after sleep
 armada/0528-ASoC-qcom-sc8280xp-suspend-the-card-and-its-streams.patch  # Open sound streams were not stopped for sleep
@@ -155,9 +146,8 @@ armada/0529-ASoC-qdsp6-q6apm-fail-the-graph-open-when-the-DSP-rejects-it.patch  
 armada/0533-soc-qcom-apr-publish-the-GPR-callback-before-client-probe.patch  # The sound card sometimes missed an answer at boot
 armada/0534-ASoC-qdsp6-q6apm-ask-for-the-spf-state-again-until-the-dsp-answers.patch  # Sound came up 5 seconds late if the DSP was not ready
 armada/0563-ASoC-codecs-lpass-macro-force-runtime-suspend-across-system-sleep.patch  # Audio hardware turns off during sleep
-armada/0080-ASoC-codecs-lpass-tx-macro-track-every-active-decimator.patch  # Two microphones in one recording were counted wrong
 armada/0564-soundwire-qcom-force-runtime-suspend-across-system-sleep.patch  # Same as 0563 for the audio bus
-armada/0570-soundwire-qcom-skip-the-clock-stop-handshake-for-the-pmic-haptics-port.patch  # Speakers popped and waking took longer
+armada/0570-soundwire-qcom-skip-the-clock-stop-handshake-for-the-pmic-haptics-port.patch  # Waking waited for the vibration chip's audio port, which never answers
 armada/0090-soundwire-qcom-wait-for-the-link-to-stop-before-gating-the-clock.patch  # Headphones could stay silent after a pause
 armada/0091-soundwire-qcom-restart-the-enumeration-when-it-fails.patch  # Recovers from what 0090 does not prevent
 portare/1124-pinctrl-qcom-sm8550-lpass-lpi-force-runtime-suspend-across-system-sleep.patch  # Same as 0563 for the audio pins
@@ -176,7 +166,7 @@ novax/rsinput-rumble-through-the-pmic-haptics.patch  # Connects the gamepad with
 novax/0530-ASoC-qdsp6-release-AudioReach-graphs-across-system-suspend.patch  # An open sound stream kept the audio DSP awake during sleep
 novadeck/0851-asoc-qdsp6-q6apm-dai-queue-playback-only-while-running.patch  # A stopped stream sent everything it had played to the DSP again
 novax/0085-ASoC-qcom-sc8280xp-restart-SoundWire-streams-across-system-suspend.patch  # Headphones sounded thin after sleep
-novax/rpnova-describe-the-remaining-hardware.patch  # Vibration motor, back buttons, headphone jack, faster touch, full DisplayPort speed, and nothing the board does not have
+novax/rpnova-describe-the-remaining-hardware.patch  # Vibration motor, back buttons, headphone jack, faster touch, full DisplayPort speed, less polling, and nothing the board does not have
 novax/phy-qcom-qmp-combo-attach-every-power-domain.patch  # A DisplayPort monitor failed while nothing used USB
 novax/driver-core-skip-sync-state-links-of-probed-consumers.patch  # The kernel asked itself for useless links and reported their refusal as errors
 novax/dwc3-qcom-check-for-l2-only-in-host-mode.patch  # False error at every USB suspend without a cable
@@ -188,6 +178,21 @@ novax/mmc-leave-waiting-requests-to-the-scheduler.patch  # Every read from the S
 novax/asoc-qcom-build-only-the-audioreach-drivers.patch  # The sound card's option also built the drivers for older chips
 novax/rust-allow-btf-with-lto.patch  # LAVD needs BTF, Android games need Rust Binder, and LTO excluded the combination
 novax/arm64-name-the-unused-atomic-parameters.patch  # Compiler warnings in 0505
-novax/1130-drm-msm-dpu-keep-a-plane-on-its-sspp-while-it-fits.patch  # Moving a layer to other hardware could freeze the picture
 novax/1063-input-rsinput-report-at-250-hz.patch  # Lower input delay, and small stick movements count
 novax/1009-input-rsinput-wait-until-the-controller-answers.patch  # The gamepad could start in the wrong mode after sleep
+novax/rsinput-wake-in-the-background.patch  # The whole system waited for the gamepad after sleep
+novax/phy-qcom-qmp-combo-keep-a-mode-set-while-idle.patch  # A monitor stayed dark if USB was idle when it was plugged in
+novax/wcd-mbhc-clear-every-reported-plug-type.patch  # Completes 0064 for a plug that was first taken for another type
+novax/wcd938x-turn-surge-protection-on-after-every-plug.patch  # A failed measurement left the headphone outputs unprotected
+novax/drm-msm-gem-tear-mappings-down-without-allocating.patch  # 0505 of the GPU buffers could leave mappings of freed memory when memory ran out
+novax/remoteproc-keep-firmware-out-of-the-suspend-cache.patch  # Each sleep first read 28 MB of firmware that nothing uses
+novax/wifi-ath12k-guard-the-station-table-during-recovery.patch  # Crash if Wi-Fi disconnects during a recovery, as in retroid/18
+novax/wifi-ath12k-wait-for-running-interrupts-before-napi-stops.patch  # Wi-Fi could lose an interrupt for good, as in retroid/14
+novax/wifi-bluetooth-take-the-address-from-the-serial-number.patch  # The board has no addresses of its own
+novax/media-iris-fix-the-decoder-error-paths.patch  # Access to a decoder without power, use of freed memory, clients that were never told
+novax/media-iris-set-capture-up-again-after-a-restart.patch  # With 1123 a video hung after a seek or at its second pass
+novax/drm-msm-dpu-count-halved-lines-in-the-halved-clock.patch  # Wrong refresh range on a monitor with YUV 4:2:0
+novax/leds-htr3212-shut-down-while-dark.patch  # The stick LEDs' chips ran although nothing lights them
+novax/qcom-hv-haptics-sleep-while-waiting-and-report-errors.patch  # A rumble kept a core busy at its start, and errors were lost
+novax/arm64-clear-the-emulation-flags-on-exec.patch  # Native programs started by a game got input events in the wrong size
+novax/arm64-unaligned-atomics-without-torn-or-lost-writes.patch  # 0505 could apply half of an operation, apply it twice or drop it

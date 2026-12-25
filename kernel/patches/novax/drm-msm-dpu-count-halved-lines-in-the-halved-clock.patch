@@ -1,0 +1,45 @@
+Subject: [PATCH] drm/msm/dpu: count halved lines in the halved clock
+
+For YUV 4:2:0 the driver halves the horizontal timing, but the variable
+refresh rate divided the full pixel clock by it. A monitor then had to
+hold a frame twice as long as it supports. Halve the clock as well.
+
+Move a comment back to the function that it describes.
+---
+diff --git a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
+index bd5355e..42a68f7 100644
+--- a/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
++++ b/drivers/gpu/drm/msm/disp/dpu1/dpu_encoder_phys_vid.c
+@@ -275,11 +275,6 @@ static void dpu_encoder_phys_vid_lfc_reset(struct dpu_encoder_lfc *lfc)
+ 	lfc->waiting = false;
+ }
+ 
+-/*
+- * Variable refresh from the INTF's AVR, for a DSI panel that declares a
+- * refresh range: the mode's frame is the shortest, the range's minimum
+- * gives the longest. The CRTC's VRR_ENABLED switches it per commit.
+- */
+ /*
+  * Only a sink that follows the frame length may get a variable one: the
+  * panel, or a DP monitor with Adaptive-Sync. Clients ask for VRR whatever
+@@ -296,6 +291,11 @@ static bool dpu_encoder_phys_vid_vrr_capable(struct drm_connector *conn)
+ 	       capable;
+ }
+ 
++/*
++ * Variable refresh from the INTF's AVR, for a sink that declares a refresh
++ * range: the mode's frame is the shortest, the range's minimum gives the
++ * longest. The CRTC's VRR_ENABLED switches it per commit.
++ */
+ static void dpu_encoder_phys_vid_setup_avr(struct dpu_encoder_phys *phys_enc,
+ 		const struct dpu_hw_intf_timing_params *timing, int clock_khz)
+ {
+@@ -640,6 +640,8 @@ static void dpu_encoder_phys_vid_setup_timing_engine(
+ 		mode.hsync_start >>= 1;
+ 		mode.hsync_end >>= 1;
+ 		mode.hskew >>= 1;
++		/* Half the pixels a line at half the rate, for setup_avr() below */
++		mode.clock >>= 1;
+ 
+ 		DPU_DEBUG_VIDENC(phys_enc,
+ 			"split_role %d, halve horizontal %d %d %d %d %d\n",

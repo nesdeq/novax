@@ -1,0 +1,23 @@
+Subject: [PATCH] phy: qcom: qmp-combo: keep a mode that is set while idle
+
+While neither USB nor DisplayPort runs, the driver dropped the mode that
+the Type-C mux asks for. The next one then started in the mode from
+before: a monitor plugged in while USB was idle got lanes that still
+belonged to USB. Store the mode, the initialization applies it.
+---
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+index 96bf3c5..a888b6c 100644
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+@@ -5206,8 +5206,10 @@ static int qmp_combo_typec_mux_set(struct typec_mux_dev *mux, struct typec_mux_s
+ 	}
+ 
+ 	/* The mux still receives Type-C events, even if all PHYs are uninitialized */
+-	if (!qmp->init_count)
++	if (!qmp->init_count) {
++		qmp->qmpphy_mode = new_mode;
+ 		return 0;
++	}
+ 
+ 	return qmp_combo_reconfigure_phy(qmp, new_mode);
+ }

@@ -1,0 +1,130 @@
+Subject: [PATCH] drm/msm: gem: tear mappings down without allocating
+
+put_iova_spaces() copied its lists into arrays first. It also runs while
+the kernel reclaims memory, where an allocation can fail. The mappings
+then stayed in the GPU's page table although their pages were freed. The
+object's lock protects both lists, so walk them directly.
+---
+diff --git a/drivers/gpu/drm/msm/msm_gem.c b/drivers/gpu/drm/msm/msm_gem.c
+index fd5043b..c28c638 100644
+--- a/drivers/gpu/drm/msm/msm_gem.c
++++ b/drivers/gpu/drm/msm/msm_gem.c
+@@ -526,109 +526,26 @@ static void
+ put_iova_spaces(struct drm_gem_object *obj, struct drm_gpuvm *vm,
+ 		bool close, const char *reason)
+ {
+-	struct drm_gpuvm_bo *vm_bo, **vm_bos = NULL;
+-	struct drm_gpuva *vma, **vas;
+-	unsigned int i, n, match, j, nv;
++	struct drm_gpuvm_bo *vm_bo, *tmp;
+ 
+ 	msm_gem_assert_locked(obj);
+ 
+-	/*
+-	 * Single-VM teardown (handle close, unpin, etc.): look up the vm_bo
+-	 * directly instead of walking obj->gpuva.list. That list can still be
+-	 * walked for purge/evict/free (vm == NULL) where every VM must be hit.
+-	 */
+-	if (vm) {
+-		struct drm_gpuvm_bo *candidate;
+-
+-		vm_bo = NULL;
+-		drm_gem_for_each_gpuvm_bo(candidate, obj) {
+-			if (candidate->vm == vm) {
+-				vm_bo = drm_gpuvm_bo_get(candidate);
+-				break;
+-			}
+-		}
+-		if (!vm_bo)
+-			return;
+-
+-		nv = 0;
+-		drm_gpuvm_bo_for_each_va(vma, vm_bo)
+-			nv++;
+-		if (!nv) {
+-			drm_gpuvm_bo_put(vm_bo);
+-			return;
+-		}
++	drm_gem_for_each_gpuvm_bo_safe (vm_bo, tmp, obj) {
++		struct drm_gpuva *vma, *vmatmp;
+ 
+-		vas = kmalloc_array(nv, sizeof(*vas), GFP_KERNEL);
+-		if (!vas) {
+-			WARN(1, "msm: put_iova_spaces vma OOM (nv=%u)\n", nv);
+-			drm_gpuvm_bo_put(vm_bo);
+-			return;
+-		}
+-
+-		j = 0;
+-		drm_gpuvm_bo_for_each_va(vma, vm_bo)
+-			vas[j++] = vma;
+-
+-		for (j = 0; j < nv; j++) {
+-			msm_gem_vma_unmap(vas[j], reason);
+-			if (close)
+-				msm_gem_vma_close(vas[j]);
+-		}
+-		kfree(vas);
+-		drm_gpuvm_bo_put(vm_bo);
+-		return;
+-	}
+-
+-	match = 0;
+-	drm_gem_for_each_gpuvm_bo(vm_bo, obj)
+-		match++;
+-	if (!match)
+-		return;
+-
+-	vm_bos = kmalloc_array(match, sizeof(*vm_bos), GFP_KERNEL);
+-	if (!vm_bos) {
+-		WARN(1, "msm: put_iova_spaces OOM (match=%u)\n", match);
+-		return;
+-	}
+-
+-	n = 0;
+-	drm_gem_for_each_gpuvm_bo(vm_bo, obj)
+-		vm_bos[n++] = drm_gpuvm_bo_get(vm_bo);
+-	GEM_WARN_ON(n != match);
+-
+-	for (i = 0; i < n; i++) {
+-		vm_bo = vm_bos[i];
+-
+-		nv = 0;
+-		drm_gpuvm_bo_for_each_va(vma, vm_bo)
+-			nv++;
+-		if (!nv) {
+-			drm_gpuvm_bo_put(vm_bo);
++		if (vm && vm_bo->vm != vm)
+ 			continue;
+-		}
+ 
+-		vas = kmalloc_array(nv, sizeof(*vas), GFP_KERNEL);
+-		if (!vas) {
+-			WARN(1, "msm: put_iova_spaces vma snapshot OOM (nv=%u)\n", nv);
+-			drm_gpuvm_bo_put(vm_bo);
+-			continue;
+-		}
++		drm_gpuvm_bo_get(vm_bo);
+ 
+-		j = 0;
+-		drm_gpuvm_bo_for_each_va(vma, vm_bo)
+-			vas[j++] = vma;
+-		GEM_WARN_ON(j != nv);
+-
+-		for (j = 0; j < nv; j++) {
+-			msm_gem_vma_unmap(vas[j], reason);
++		drm_gpuvm_bo_for_each_va_safe (vma, vmatmp, vm_bo) {
++			msm_gem_vma_unmap(vma, reason);
+ 			if (close)
+-				msm_gem_vma_close(vas[j]);
++				msm_gem_vma_close(vma);
+ 		}
+-		kfree(vas);
++
+ 		drm_gpuvm_bo_put(vm_bo);
+ 	}
+-
+-	kfree(vm_bos);
+ }
+ 
+ static struct drm_gpuva *get_vma_locked(struct drm_gem_object *obj,

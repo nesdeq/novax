@@ -13,9 +13,14 @@ per second.
 Remove the two PM8010 regulators, which this board does not have, and
 leave the compute DSP off. Give the USB and DisplayPort PHY the power
 domain that its aux clock is in.
+
+Disable four devices that have no driver here, because sync_state waits
+for each of them before it drops the boot votes. Read the thermal zones
+every 5 seconds instead of 5 times a second: the sensors report each
+threshold by interrupt.
 ---
 diff --git a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
-index d1e9ea4..7dab818 100644
+index d1e9ea4..474f864 100644
 --- a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
 +++ b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
 @@ -5,6 +5,7 @@
@@ -26,10 +31,67 @@ index d1e9ea4..7dab818 100644
  #include "qcs8550-retroidpocket-common.dtsi"
  
  / {
-@@ -58,12 +59,37 @@
+@@ -56,6 +57,102 @@
+ 		gpio = <&tlmm 102 GPIO_ACTIVE_HIGH>;
+ 		enable-active-high;
  	};
- };
- 
++
++	/* The sensors report each threshold by interrupt, the polling is only the fan's safety net */
++	thermal-zones {
++		cpuss0-thermal {
++			polling-delay = <5000>;
++		};
++
++		cpuss1-thermal {
++			polling-delay = <5000>;
++		};
++
++		cpuss2-thermal {
++			polling-delay = <5000>;
++		};
++
++		cpuss3-thermal {
++			polling-delay = <5000>;
++		};
++
++		cpu7-top-thermal {
++			polling-delay = <5000>;
++		};
++
++		gpuss-0-thermal {
++			polling-delay = <5000>;
++		};
++
++		gpuss-1-thermal {
++			polling-delay = <5000>;
++		};
++
++		gpuss-2-thermal {
++			polling-delay = <5000>;
++		};
++
++		gpuss-3-thermal {
++			polling-delay = <5000>;
++		};
++
++		gpuss-4-thermal {
++			polling-delay = <5000>;
++		};
++
++		gpuss-5-thermal {
++			polling-delay = <5000>;
++		};
++
++		gpuss-6-thermal {
++			polling-delay = <5000>;
++		};
++
++		gpuss-7-thermal {
++			polling-delay = <5000>;
++		};
++	};
++};
++
 +/* The board has no PM8010, which would supply cameras */
 +&apps_rsc {
 +	/delete-node/ regulators-6;
@@ -54,9 +116,25 @@ index d1e9ea4..7dab818 100644
 +	};
 +};
 +
++/* These four have no driver here, and power rails stay at the boot level until each device has one */
++&cryptobam {
++	status = "disabled";
++};
++
++&ice {
++	status = "disabled";
++};
++
++&lpass_wsa2macro {
++	status = "disabled";
++};
++
++&uart7 {
++	status = "disabled";
+ };
+ 
  &gamepad {
- 	axis-range = <1024>;
- 	invert-x;
+@@ -64,6 +161,7 @@
  	invert-y;
  	trigger-left-deadzone = <100>;
  	trigger-right-deadzone = <100>;
@@ -64,7 +142,7 @@ index d1e9ea4..7dab818 100644
  };
  
  &i2c0 {
-@@ -211,7 +237,7 @@
+@@ -211,7 +309,7 @@
  };
  
  &i2c_hub_3 {
@@ -73,7 +151,7 @@ index d1e9ea4..7dab818 100644
  	status = "okay";
  
  	touchscreen@38 {
-@@ -234,11 +260,14 @@
+@@ -234,11 +332,14 @@
  
  		touchscreen-size-x = <1280>;
  		touchscreen-size-y = <960>;
@@ -90,7 +168,7 @@ index d1e9ea4..7dab818 100644
  &mdss_dsi0 {
  	vdda-supply = <&vreg_l3e_1p2>;
  	status = "okay";
-@@ -260,6 +289,7 @@
+@@ -260,6 +361,7 @@
  		reset-gpios = <&tlmm 133 GPIO_ACTIVE_LOW>;
  
  		rotation = <0>;
@@ -98,7 +176,7 @@ index d1e9ea4..7dab818 100644
  
  		port {
  			panel0_in: endpoint {
-@@ -279,12 +309,41 @@
+@@ -279,12 +381,41 @@
  	status = "okay";
  };
  
@@ -140,7 +218,7 @@ index d1e9ea4..7dab818 100644
  &spk_amp_l {
  	firmware-name = "qcom/sm8550/retroidpocket/rpnova/aw883xx_acf.bin";
  };
-@@ -293,3 +352,37 @@
+@@ -293,3 +424,37 @@
  	firmware-name = "qcom/sm8550/retroidpocket/rpnova/aw883xx_acf.bin";
  };
  

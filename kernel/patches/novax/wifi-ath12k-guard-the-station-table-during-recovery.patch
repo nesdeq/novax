@@ -1,0 +1,77 @@
+Subject: [PATCH] wifi: ath12k: guard the link station table during recovery
+
+A firmware restart frees the table of link stations. A disconnect before
+the firmware is back still searched it and read through a NULL pointer,
+which left Wi-Fi hanging until a reboot. Change the pointer under
+base_lock and check it, as "guard the link peer table against concurrent
+teardown" does for the table beside it.
+---
+diff --git a/drivers/net/wireless/ath/ath12k/peer.c b/drivers/net/wireless/ath/ath12k/peer.c
+index 80edebf..0df6003 100644
+--- a/drivers/net/wireless/ath/ath12k/peer.c
++++ b/drivers/net/wireless/ath/ath12k/peer.c
+@@ -461,6 +461,9 @@ static int ath12k_link_sta_rhash_insert(struct ath12k_base *ab,
+ 
+ 	lockdep_assert_held(&ab->base_lock);
+ 
++	if (!ab->rhead_sta_addr)
++		return -ENOENT;
++
+ 	tmp = rhashtable_lookup_get_insert_fast(ab->rhead_sta_addr, &arsta->rhash_addr,
+ 						ab->rhash_sta_addr_param);
+ 	if (!tmp)
+@@ -478,6 +481,9 @@ static int ath12k_link_sta_rhash_remove(struct ath12k_base *ab,
+ 
+ 	lockdep_assert_held(&ab->base_lock);
+ 
++	if (!ab->rhead_sta_addr)
++		return 0;
++
+ 	ret = rhashtable_remove_fast(ab->rhead_sta_addr, &arsta->rhash_addr,
+ 				     ab->rhash_sta_addr_param);
+ 	if (ret && ret != -ENOENT)
+@@ -544,7 +550,9 @@ int ath12k_link_sta_rhash_tbl_init(struct ath12k_base *ab)
+ 		goto err_free;
+ 	}
+ 
++	spin_lock_bh(&ab->base_lock);
+ 	ab->rhead_sta_addr = rhash_addr_tbl;
++	spin_unlock_bh(&ab->base_lock);
+ 
+ 	return 0;
+ 
+@@ -556,12 +564,19 @@ err_free:
+ 
+ void ath12k_link_sta_rhash_tbl_destroy(struct ath12k_base *ab)
+ {
+-	if (!ab->rhead_sta_addr)
+-		return;
++	struct rhashtable *tbl;
+ 
+-	rhashtable_destroy(ab->rhead_sta_addr);
+-	kfree(ab->rhead_sta_addr);
++	/* clear under base_lock; rhashtable_destroy() sleeps */
++	spin_lock_bh(&ab->base_lock);
++	tbl = ab->rhead_sta_addr;
+ 	ab->rhead_sta_addr = NULL;
++	spin_unlock_bh(&ab->base_lock);
++
++	if (!tbl)
++		return;
++
++	rhashtable_destroy(tbl);
++	kfree(tbl);
+ }
+ 
+ struct ath12k_link_sta *ath12k_link_sta_find_by_addr(struct ath12k_base *ab,
+@@ -569,6 +584,10 @@ struct ath12k_link_sta *ath12k_link_sta_find_by_addr(struct ath12k_base *ab,
+ {
+ 	lockdep_assert_held(&ab->base_lock);
+ 
++	/* torn down by ath12k_core_reconfigure_on_crash() */
++	if (!ab->rhead_sta_addr)
++		return NULL;
++
+ 	return rhashtable_lookup_fast(ab->rhead_sta_addr, addr,
+ 				      ab->rhash_sta_addr_param);
+ }

@@ -1,0 +1,21 @@
+Subject: [PATCH] ASoC: codecs: wcd938x: turn surge protection on after every plug
+
+The impedance measurement turns the surge protection of the headphone
+outputs off. Only a measurement that succeeded turned it on again.
+---
+diff --git a/sound/soc/codecs/wcd938x.c b/sound/soc/codecs/wcd938x.c
+index 1c48335..ffac358 100644
+--- a/sound/soc/codecs/wcd938x.c
++++ b/sound/soc/codecs/wcd938x.c
+@@ -2353,10 +2353,10 @@ right_ch_impedance:
+ 		wcd_mbhc_set_hph_type(wcd938x->wcd_mbhc, WCD_MBHC_HPH_MONO);
+ 	}
+ 
++zdet_complete:
+ 	/* Enable surge protection again after impedance detection */
+ 	regmap_update_bits(wcd938x->regmap,
+ 			   WCD938X_HPH_SURGE_HPHLR_SURGE_EN, 0xC0, 0xC0);
+-zdet_complete:
+ 	snd_soc_component_write(component, WCD938X_ANA_MBHC_BTN5, reg0);
+ 	snd_soc_component_write(component, WCD938X_ANA_MBHC_BTN6, reg1);
+ 	snd_soc_component_write(component, WCD938X_ANA_MBHC_BTN7, reg2);

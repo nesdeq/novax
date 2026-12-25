@@ -1,0 +1,284 @@
+Subject: [PATCH] input: rsinput: wake in the background
+
+After sleep the whole system waited until the controller had booted and
+answered: 0.1 seconds, and up to 1.6 if it did not answer. Do that in a
+work item. After a failed start, sleep no longer closes a port that is
+not open or turns the supply off twice.
+
+Report every button with each packet, and let the input core filter. The
+driver's own copy survived sleep, so a button held at both ends of it was
+not reported. Require the length that is read, and print the version
+without its command byte.
+---
+diff --git a/drivers/input/joystick/rsinput.c b/drivers/input/joystick/rsinput.c
+index 1ade1b1..040367a 100644
+--- a/drivers/input/joystick/rsinput.c
++++ b/drivers/input/joystick/rsinput.c
+@@ -52,7 +52,7 @@
+ 
+ #define MCU_PKT_SIZE_MIN          9
+ 
+-#define MCU_VERSION_MAX_LEN       64
++#define MCU_BOOT_TIME             50
+ #define MCU_VERSION_TIMEOUT       500
+ #define MCU_VERSION_ATTEMPTS      3
+ #define REPORT_RESUME_TIME        500
+@@ -71,6 +71,9 @@ struct rsinput_driver {
+     size_t rx_len;
+     uint8_t sequence_number;
+     struct completion version_received;
++    struct delayed_work resume_work;
++    bool powered;
++    bool open;
+     bool resuming;
+     ktime_t resume_time;
+     bool invert_x;
+@@ -172,15 +175,9 @@ static int rsinput_init_commands(struct rsinput_driver *drv) {
+ static void handle_cmd_commod(struct rsinput_driver *drv, const uint8_t *data, size_t payload_length) {
+     switch (data[FRAME_POS_DATA_1]) {
+         case DATA_COMMOD_VERSION:
+-            if (payload_length >= 1) {
+-                char mcu_version[MCU_VERSION_MAX_LEN] = {0};
+-                size_t version_length = payload_length;
+-                if (version_length > MCU_VERSION_MAX_LEN - 1) {
+-                    version_length = MCU_VERSION_MAX_LEN - 1;
+-                }
+-                memcpy(mcu_version, &data[FRAME_POS_DATA_1], version_length);
+-                mcu_version[version_length] = '\0';
+-                dev_info(&drv->serdev->dev, "MCU Version: %s\n", mcu_version);
++            if (payload_length > 1) {
++                dev_info(&drv->serdev->dev, "MCU Version: %.*s\n",
++                         (int)payload_length - 1, &data[FRAME_POS_DATA_2]);
+             } else {
+                 dev_err(&drv->serdev->dev, "Invalid MCU version response length\n");
+             }
+@@ -223,16 +220,11 @@ static void handle_cmd_status(struct rsinput_driver *drv, const uint8_t *data, s
+         drv->resuming = false;
+     }
+ 
+-    if (payload_length >= 6) {
+-    static unsigned long prev_states;
+-    unsigned long keys = data[FRAME_POS_DATA_1] | (data[FRAME_POS_DATA_2] << 8);
+-    unsigned long current_states = keys, changes;
+-    int i;
++    if (payload_length > FRAME_POS_DATA_14 - FRAME_POS_DATA_1) {
++    unsigned int keys = data[FRAME_POS_DATA_1] | (data[FRAME_POS_DATA_2] << 8);
+ 
+-    bitmap_xor(&changes, &current_states, &prev_states, ARRAY_SIZE(keymap));
+-
+-    for_each_set_bit(i, &changes, ARRAY_SIZE(keymap)) {
+-        input_report_key(drv->input, keymap[i], (current_states & BIT(i)));
++    for (int i = 0; i < ARRAY_SIZE(keymap); i++) {
++        input_report_key(drv->input, keymap[i], keys & BIT(i));
+     }
+ 
+     u16 raw_l = data[FRAME_POS_DATA_3] | (data[FRAME_POS_DATA_4] << 8);
+@@ -254,7 +246,6 @@ static void handle_cmd_status(struct rsinput_driver *drv, const uint8_t *data, s
+     input_report_abs(drv->input, ABS_RY, rsinput_axis(drv, &data[FRAME_POS_DATA_13], drv->invert_ry));
+ 
+     input_sync(drv->input);
+-    prev_states = keys;
+ 
+     } else {
+         dev_warn(&drv->serdev->dev, "Invalid CMD_STATUS response length\n");
+@@ -329,6 +320,59 @@ static const struct serdev_device_ops rsinput_rx_ops = {
+     .receive_buf = rsinput_rx,
+ };
+ 
++static int rsinput_open(struct rsinput_driver *drv) {
++    int error;
++
++    drv->rx_len = 0;
++    drv->sequence_number = 0;
++
++    error = serdev_device_open(drv->serdev);
++    if (error)
++        return dev_err_probe(&drv->serdev->dev, error, "Unable to open UART device\n");
++
++    serdev_device_set_baudrate(drv->serdev, 115200);
++    serdev_device_set_flow_control(drv->serdev, false);
++
++    error = rsinput_init_commands(drv);
++    if (error < 0) {
++        serdev_device_close(drv->serdev);
++        return error;
++    }
++
++    drv->open = true;
++    return 0;
++}
++
++static void rsinput_close(struct rsinput_driver *drv) {
++    if (drv->open)
++        serdev_device_close(drv->serdev);
++    drv->open = false;
++}
++
++static void rsinput_power_off(void *data) {
++    struct rsinput_driver *drv = data;
++
++    if (!drv->powered)
++        return;
++
++    if (drv->enable_gpio)
++        gpiod_set_value_cansleep(drv->enable_gpio, 0);
++
++    if (drv->reset_gpio)
++        gpiod_set_value_cansleep(drv->reset_gpio, 0);
++
++    regulator_disable(drv->vdd);
++    drv->powered = false;
++}
++
++static void rsinput_resume_work(struct work_struct *work) {
++    struct rsinput_driver *drv = container_of(to_delayed_work(work), struct rsinput_driver, resume_work);
++
++    drv->resume_time = ktime_get();
++    drv->resuming = true;
++    rsinput_open(drv);
++}
++
+ static void rsinput_rumble_work(struct work_struct *work) {
+     struct rsinput_driver *drv = container_of(work, struct rsinput_driver, rumble_work);
+     struct ff_effect effect = {};
+@@ -427,6 +471,11 @@ static int rsinput_probe(struct serdev_device *serdev) {
+ 	if (error < 0) {
+ 		return error;
+ 	}
++    drv->powered = true;
++
++    error = devm_add_action_or_reset(&serdev->dev, rsinput_power_off, drv);
++    if (error)
++        return error;
+ 
+     if (drv->boot_gpio)
+         gpiod_set_value_cansleep(drv->boot_gpio, 0);
+@@ -442,11 +491,11 @@ static int rsinput_probe(struct serdev_device *serdev) {
+     if (drv->reset_gpio)
+         gpiod_set_value_cansleep(drv->reset_gpio, 1);
+ 
+-    msleep(50);
++    msleep(MCU_BOOT_TIME);
+ 
+     drv->serdev = serdev;
+-    drv->sequence_number = 0;
+     init_completion(&drv->version_received);
++    INIT_DELAYED_WORK(&drv->resume_work, rsinput_resume_work);
+ 
+     serdev_device_set_drvdata(serdev, drv);
+ 
+@@ -515,55 +564,30 @@ static int rsinput_probe(struct serdev_device *serdev) {
+ 
+     serdev_device_set_client_ops(serdev, &rsinput_rx_ops);
+ 
+-    error = serdev_device_open(serdev);
+-    if (error)
+-        return dev_err_probe(&serdev->dev, error, "Unable to open UART device\n");
+-
+-    error = serdev_device_set_baudrate(serdev, 115200);
+-    if (error < 0) {
+-        serdev_device_close(serdev);
+-        return dev_err_probe(&serdev->dev, error, "Failed to set up host baud rate\n");
+-    }
+-
+-    serdev_device_set_flow_control(serdev, false);
+-
+-    error = rsinput_init_commands(drv);
+-    if (error < 0) {
+-        serdev_device_close(serdev);
+-        return error;
+-    }
+-
+-    return 0;
++    return rsinput_open(drv);
+ }
+ 
+ static int rsinput_suspend(struct device *dev)
+ {
+-    struct serdev_device *serdev = to_serdev_device(dev);
+-    struct rsinput_driver *drv = serdev_device_get_drvdata(serdev);
++    struct rsinput_driver *drv = dev_get_drvdata(dev);
+ 
+-    serdev_device_close(serdev);
+-
+-    if (drv->enable_gpio)
+-        gpiod_set_value_cansleep(drv->enable_gpio, 0);
+-
+-    if (drv->reset_gpio)
+-        gpiod_set_value_cansleep(drv->reset_gpio, 0);
+-    
+-    regulator_disable(drv->vdd);
++    cancel_delayed_work_sync(&drv->resume_work);
++    rsinput_close(drv);
++    rsinput_power_off(drv);
+ 
+     return 0;
+ }
+ 
+ static int rsinput_resume(struct device *dev)
+ {
+-    struct serdev_device *serdev = to_serdev_device(dev);
+-    struct rsinput_driver *drv = serdev_device_get_drvdata(serdev);
++    struct rsinput_driver *drv = dev_get_drvdata(dev);
+     int error;
+ 
+     error = regulator_enable(drv->vdd);
+ 	if (error < 0) {
+ 		return error;
+ 	}
++    drv->powered = true;
+ 
+     if (drv->reset_gpio)
+         gpiod_set_value_cansleep(drv->reset_gpio, 0);
+@@ -574,29 +598,8 @@ static int rsinput_resume(struct device *dev)
+     if (drv->reset_gpio)
+         gpiod_set_value_cansleep(drv->reset_gpio, 1);
+ 
+-    msleep(50);
+-
+-    drv->rx_len = 0;
+-
+-    error = serdev_device_open(serdev);
+-    if (error)
+-        return dev_err_probe(dev, error, "Failed to reopen UART on resume\n");
+-
+-    error = serdev_device_set_baudrate(serdev, 115200);
+-    if (error < 0)
+-        return dev_err_probe(dev, error, "Failed to restore baud rate on resume\n");
+-
+-    serdev_device_set_flow_control(serdev, false);
+-
+-    drv->resume_time = ktime_get();
+-    drv->resuming = true;
+-    drv->sequence_number = 0;
+-
+-    error = rsinput_init_commands(drv);
+-    if (error < 0) {
+-        serdev_device_close(serdev);
+-        return error;
+-    }
++    /* The rest of the system does not wait for the MCU to boot and answer */
++    schedule_delayed_work(&drv->resume_work, msecs_to_jiffies(MCU_BOOT_TIME));
+ 
+     return 0;
+ }
+@@ -606,17 +609,11 @@ static DEFINE_SIMPLE_DEV_PM_OPS(rsinput_pm_ops, rsinput_suspend, rsinput_resume)
+ static void rsinput_remove(struct serdev_device *serdev) {
+     struct rsinput_driver *drv = serdev_device_get_drvdata(serdev);
+ 
+-    serdev_device_close(serdev);
++    cancel_delayed_work_sync(&drv->resume_work);
++    rsinput_close(drv);
+     input_unregister_device(drv->input);
+     /* Unregistering queues the last stop */
+     flush_work(&drv->rumble_work);
+-    if (drv->enable_gpio)
+-        gpiod_set_value_cansleep(drv->enable_gpio, 0);
+-
+-    if (drv->reset_gpio)
+-        gpiod_set_value_cansleep(drv->reset_gpio, 0);
+-    
+-    regulator_disable(drv->vdd);
+ }
+ 
+ static const struct of_device_id rsinput_of_match[] = {

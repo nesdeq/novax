@@ -8,36 +8,118 @@ DisplayPort fails:
   phy phy-88e8000.phy.4: phy init failed --> -16
 
 Let the device tree name both domains. The driver core attaches a device
-to its domain only if there is exactly one.
+to its domain only if there is exactly one. Hold the domains while USB or
+DisplayPort runs and not all the time: with nothing plugged in the USB
+controller's domain turns off.
 ---
 diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
-index 7942311..aa7af11 100644
+index 7942311..96bf3c5 100644
 --- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
 +++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
-@@ -16,6 +16,7 @@
+@@ -16,6 +16,8 @@
  #include <linux/of_graph.h>
  #include <linux/phy/phy.h>
  #include <linux/platform_device.h>
 +#include <linux/pm_domain.h>
++#include <linux/pm_runtime.h>
  #include <linux/regulator/consumer.h>
  #include <linux/reset.h>
  #include <linux/slab.h>
-@@ -5507,6 +5508,7 @@ static int qmp_combo_probe(struct platform_device *pdev)
+@@ -2623,6 +2625,8 @@ struct qmp_combo {
+ 	int num_clks;
+ 	struct reset_control_bulk_data *resets;
+ 	struct regulator_bulk_data *vregs;
++	struct dev_pm_domain_list *pd_list;
++	int num_pds;
+ 
+ 	struct mutex phy_mutex;
+ 	int init_count;
+@@ -4085,6 +4089,27 @@ static int qmp_combo_dp_calibrate(struct phy *phy)
+ 	return ret;
+ }
+ 
++static void qmp_combo_put_domains(struct qmp_combo *qmp, int count)
++{
++	while (--count >= 0)
++		pm_runtime_put(qmp->pd_list->pd_devs[count]);
++}
++
++static int qmp_combo_get_domains(struct qmp_combo *qmp)
++{
++	int i, ret;
++
++	for (i = 0; i < qmp->num_pds; i++) {
++		ret = pm_runtime_resume_and_get(qmp->pd_list->pd_devs[i]);
++		if (ret) {
++			qmp_combo_put_domains(qmp, i);
++			return ret;
++		}
++	}
++
++	return 0;
++}
++
+ static int qmp_combo_com_init(struct qmp_combo *qmp, bool force)
+ {
+ 	const struct qmp_phy_cfg *cfg = qmp->cfg;
+@@ -4099,6 +4124,12 @@ static int qmp_combo_com_init(struct qmp_combo *qmp, bool force)
+ 	if (!force && qmp->init_count++)
+ 		return 0;
+ 
++	ret = qmp_combo_get_domains(qmp);
++	if (ret) {
++		dev_err(qmp->dev, "failed to turn on the power domains, err=%d\n", ret);
++		goto err_decrement_count;
++	}
++
+ 	if (qmp->aon_toggle)
+ 		aon_toggle = qmp->aon_toggle;
+ 	else
+@@ -4117,7 +4148,7 @@ static int qmp_combo_com_init(struct qmp_combo *qmp, bool force)
+ 	ret = regulator_bulk_enable(cfg->num_vregs, qmp->vregs);
+ 	if (ret) {
+ 		dev_err(qmp->dev, "failed to enable regulators, err=%d\n", ret);
+-		goto err_decrement_count;
++		goto err_put_domains;
+ 	}
+ 
+ 	ret = reset_control_bulk_assert(cfg->num_resets, qmp->resets);
+@@ -4224,6 +4255,8 @@ err_assert_reset:
+ 	reset_control_bulk_assert(cfg->num_resets, qmp->resets);
+ err_disable_regulators:
+ 	regulator_bulk_disable(cfg->num_vregs, qmp->vregs);
++err_put_domains:
++	qmp_combo_put_domains(qmp, qmp->num_pds);
+ err_decrement_count:
+ 	qmp->init_count--;
+ 
+@@ -4243,6 +4276,7 @@ static int qmp_combo_com_exit(struct qmp_combo *qmp, bool force)
+ 	clk_bulk_disable_unprepare(qmp->num_clks, qmp->clks);
+ 
+ 	regulator_bulk_disable(cfg->num_vregs, qmp->vregs);
++	qmp_combo_put_domains(qmp, qmp->num_pds);
+ 
+ 	return 0;
+ }
+@@ -5507,6 +5541,9 @@ static int qmp_combo_probe(struct platform_device *pdev)
  	struct device *dev = &pdev->dev;
  	struct device_node *dp_np, *usb_np;
  	struct phy_provider *phy_provider;
-+	struct dev_pm_domain_list *pd_list;
++	const struct dev_pm_domain_attach_data pd_data = {
++		.pd_flags = PD_FLAG_NO_DEV_LINK,
++	};
  	int ret;
  
  	qmp = devm_kzalloc_obj(dev, *qmp);
-@@ -5522,6 +5524,11 @@ static int qmp_combo_probe(struct platform_device *pdev)
+@@ -5522,6 +5559,12 @@ static int qmp_combo_probe(struct platform_device *pdev)
  	if (!qmp->cfg)
  		return -EINVAL;
  
 +	/* The driver core has already attached a single domain, which gives -EEXIST */
-+	ret = devm_pm_domain_attach_list(dev, NULL, &pd_list);
++	ret = devm_pm_domain_attach_list(dev, &pd_data, &qmp->pd_list);
 +	if (ret < 0 && ret != -EEXIST)
 +		return ret;
++	qmp->num_pds = max(ret, 0);
 +
  	mutex_init(&qmp->phy_mutex);
  

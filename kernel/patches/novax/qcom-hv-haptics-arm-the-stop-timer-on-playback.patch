@@ -1,9 +1,8 @@
 Subject: [PATCH] input: qcom-hv-haptics: arm the stop timer on playback
 
 A constant effect plays until the driver stops it. The stop timer
-started with the upload, before the wait for the boost converter, which
-takes up to 20 ms. For a shorter effect the timer fired before playback
-began and nothing stopped the motor afterwards.
+started with the upload, but playback begins later. For a short effect
+the timer fired before that and nothing stopped the motor afterwards.
 
 Start it with playback. Also check whether loading the effect worked
 before playing it, and drop a debug register read that logged an error

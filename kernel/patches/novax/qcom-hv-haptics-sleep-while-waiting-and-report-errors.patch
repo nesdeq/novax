@@ -1,0 +1,139 @@
+Subject: [PATCH] input: qcom-hv-haptics: sleep while waiting and report errors
+
+Sleep while the supply settles, as the vendor's driver does. The wait
+kept a core busy for up to 10 ms at the start of a rumble.
+
+Use the nominal period if the measured one is implausible, as the warning
+says. Store the length of an effect that changes while it plays. Return
+the errors of register updates and of a missing interrupt.
+
+Set up the lock before the interrupt that takes it, undo a failed start
+in full, and stop the motor before the driver goes away.
+---
+diff --git a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-haptics.c
+index e723c20..0fabb6a 100644
+--- a/drivers/input/misc/qcom-hv-haptics.c
++++ b/drivers/input/misc/qcom-hv-haptics.c
+@@ -928,7 +928,7 @@ static int haptics_masked_write(struct haptics_chip *chip,
+ 	int rc = 0;
+ 	u16 addr = base + offset;
+ 
+-	regmap_update_bits(chip->regmap, addr, mask, val);
++	rc = regmap_update_bits(chip->regmap, addr, mask, val);
+ 	if (rc < 0)
+ 		dev_err(chip->dev, "update addr %#x failed, rc=%d\n", addr, rc);
+ 
+@@ -1388,6 +1388,8 @@ static int haptics_get_closeloop_lra_period(
+ 			CL_TLRA_ERROR_RANGE_PCT) {
+ 		dev_warn(chip->dev, "The calibrated period (%d us) has large variation, use open-loop LRA period (%d us) instead\n",
+ 				config->cl_t_lra_us, config->t_lra_us);
++		config->cl_t_lra_us = config->t_lra_us;
++		config->rc_clk_cal_count = 0;
+ 	}
+ 
+ 	dev_dbg(chip->dev, "OL_TLRA %u us, CL_TLRA %u us, RC_CLK_CAL_COUNT %#x\n",
+@@ -1476,7 +1478,7 @@ static int haptics_check_hpwr_status(struct haptics_chip *chip)
+ 				break;
+ 		}
+ 
+-		udelay(1000);
++		usleep_range(1000, 1001);
+ 	}
+ 
+ 	if (!rc && i == VMAX_SETTLE_COUNT) {
+@@ -3261,6 +3263,7 @@ static int haptics_upload_effect(struct input_dev *dev,
+ 			dev->ff->set_gain(dev, gain);
+ 
+ 			//Also, reschedule the stop_work timer
++			chip->play.length_us = effect->replay.length * USEC_PER_MSEC;
+ 			schedule_delayed_work(&chip->stop_work, msecs_to_jiffies(effect->replay.length));
+ 		}
+ 
+@@ -4923,9 +4926,8 @@ static int haptics_parse_dt(struct haptics_chip *chip)
+ 	}
+ 
+ 	chip->fifo_empty_irq = platform_get_irq_byname(pdev, "fifo-empty");
+-	if (!chip->fifo_empty_irq) {
+-		dev_err(chip->dev, "Get fifo-empty IRQ failed\n");
+-		rc = -EINVAL;
++	if (chip->fifo_empty_irq < 0) {
++		rc = chip->fifo_empty_irq;
+ 		goto free_pbs;
+ 	}
+ 
+@@ -6409,6 +6411,7 @@ static int haptics_probe(struct platform_device *pdev)
+ 	}
+ 
+ 	mutex_init(&chip->vmax_lock);
++	mutex_init(&chip->play.lock);
+ 
+ 	rc = haptics_hw_init(chip);
+ 	if (rc < 0) {
+@@ -6440,7 +6443,6 @@ static int haptics_probe(struct platform_device *pdev)
+ 		return rc;
+ 	}
+ 
+-	mutex_init(&chip->play.lock);
+ 	disable_irq_nosync(chip->fifo_empty_irq);
+ 	chip->fifo_empty_irq_en = false;
+ 	hrtimer_setup(&chip->hbst_off_timer, haptics_disable_hbst_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+@@ -6489,7 +6491,7 @@ static int haptics_probe(struct platform_device *pdev)
+ 	if (rc < 0) {
+ 		dev_err(chip->dev, "register input device failed, rc=%d\n",
+ 				rc);
+-		goto destroy_ff;
++		return rc;
+ 	}
+ 
+ 	chip->hap_class.name = "qcom-haptics";
+@@ -6497,14 +6499,14 @@ static int haptics_probe(struct platform_device *pdev)
+ 	rc = class_register(&chip->hap_class);
+ 	if (rc < 0) {
+ 		dev_err(chip->dev, "register hap_class failed, rc=%d\n", rc);
+-		goto destroy_ff;
++		return rc;
+ 	}
+ 
+ 	if (chip->hw_type >= HAP530_HV && chip->visense_enabled) {
+ 		rc = class_create_file(&chip->hap_class, &class_attr_i_gain_error);
+ 		if (rc) {
+ 			dev_err(chip->dev, "failed to add i_gain_error, rc=%d\n", rc);
+-			goto destroy_ff;
++			goto unregister_class;
+ 		}
+ 
+ 		rc = class_create_file(&chip->hap_class, &class_attr_v_gain_error);
+@@ -6527,7 +6529,7 @@ static int haptics_probe(struct platform_device *pdev)
+ 			if (chip->visense_enabled)
+ 				goto remove_v_gain_error;
+ 			else
+-				goto destroy_ff;
++				goto unregister_class;
+ 		}
+ 	}
+ 
+@@ -6545,11 +6547,13 @@ remove_v_gain_error:
+ 	class_remove_file(&chip->hap_class, &class_attr_v_gain_error);
+ remove_i_gain_error:
+ 	class_remove_file(&chip->hap_class, &class_attr_i_gain_error);
+-destroy_ff:
+-	input_ff_destroy(chip->input_dev);
++unregister_class:
++	class_unregister(&chip->hap_class);
+ 	return rc;
+ }
+ 
++static int haptics_suspend_config(struct device *dev);
++
+ static void haptics_remove(struct platform_device *pdev)
+ {
+ 	struct haptics_chip *chip = dev_get_drvdata(&pdev->dev);
+@@ -6567,6 +6571,8 @@ static void haptics_remove(struct platform_device *pdev)
+ 	class_unregister(&chip->hap_class);
+ 	//haptics_remove_debugfs(chip);
+ 	input_unregister_device(chip->input_dev);
++	/* An effect of the bridge belongs to no open file, so it may still play */
++	haptics_suspend_config(chip->dev);
+ 	dev_set_drvdata(chip->dev, NULL);
+ 
+ 	return;

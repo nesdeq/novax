@@ -6,14 +6,15 @@ are PortareOS's, measured on this panel.
 
 Turn the display on in enable instead of prepare, with brightness 0 until
 drm_panel_enable() has sent the user's value. The panel showed white at
-full brightness before the first picture.
+full brightness before the first picture. Put it to sleep in disable, as
+long as the video stream runs: afterwards the DPU blocks every command.
 
 Send the brightness only between enable and disable, so that a write
 never overlaps a mode change. The panel is not read back: the backlight
 core knows the value.
 ---
 diff --git a/drivers/gpu/drm/panel/panel-ilitek-il97680a.c b/drivers/gpu/drm/panel/panel-ilitek-il97680a.c
-index 277c198..ea0425c 100644
+index 277c198..5cc1114 100644
 --- a/drivers/gpu/drm/panel/panel-ilitek-il97680a.c
 +++ b/drivers/gpu/drm/panel/panel-ilitek-il97680a.c
 @@ -9,6 +9,7 @@
@@ -89,7 +90,7 @@ index 277c198..ea0425c 100644
  	.init_sequence = il97680a_rpnova_init_sequence,
  };
  
-@@ -193,15 +197,38 @@ static int il97680a_prepare(struct drm_panel *panel)
+@@ -193,17 +197,44 @@ static int il97680a_prepare(struct drm_panel *panel)
  	return 0;
  }
  
@@ -121,26 +122,20 @@ index 277c198..ea0425c 100644
 +
 +	pinfo->enabled = false;
 +
++	/* Both commands need the video stream, which stops after this function */
 +	pinfo->dsi->mode_flags &= ~MIPI_DSI_MODE_LPM;
  	mipi_dsi_dcs_set_display_off_multi(&dsi_ctx);
-+	pinfo->dsi->mode_flags |= MIPI_DSI_MODE_LPM;
  	mipi_dsi_msleep(&dsi_ctx, 20);
--	mipi_dsi_dcs_enter_sleep_mode_multi(&dsi_ctx);
--	mipi_dsi_msleep(&dsi_ctx, 120);
+ 	mipi_dsi_dcs_enter_sleep_mode_multi(&dsi_ctx);
+ 	mipi_dsi_msleep(&dsi_ctx, 120);
++	pinfo->dsi->mode_flags |= MIPI_DSI_MODE_LPM;
  
- 	return dsi_ctx.accum_err;
+-	return dsi_ctx.accum_err;
++	/* After an error drm_panel_enable() would never turn the panel on again */
++	return 0;
  }
-@@ -209,6 +236,10 @@ static int il97680a_disable(struct drm_panel *panel)
- static int il97680a_unprepare(struct drm_panel *panel)
- {
- 	struct panel_info *pinfo = to_panel_info(panel);
-+	struct mipi_dsi_multi_context dsi_ctx = { .dsi = pinfo->dsi };
-+
-+	mipi_dsi_dcs_enter_sleep_mode_multi(&dsi_ctx);
-+	mipi_dsi_msleep(&dsi_ctx, 120);
  
- 	gpiod_set_value_cansleep(pinfo->reset_gpio, 1);
- 	regulator_bulk_disable(ARRAY_SIZE(panel_supplies), pinfo->supplies);
+ static int il97680a_unprepare(struct drm_panel *panel)
 @@ -220,6 +251,7 @@ static int il97680a_get_modes(struct drm_panel *panel,
  			      struct drm_connector *connector)
  {

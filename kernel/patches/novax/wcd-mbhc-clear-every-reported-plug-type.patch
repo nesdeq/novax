@@ -1,0 +1,21 @@
+Subject: [PATCH] ASoC: codecs: wcd-mbhc: clear every reported plug type
+
+If a later measurement corrects the type of a plug to a line output, the
+driver reports that on top of the first type. Unplugging cleared only the
+last one. The jack stayed on with nothing plugged in, which kept the
+speakers silent.
+---
+diff --git a/sound/soc/codecs/wcd-mbhc-v2.c b/sound/soc/codecs/wcd-mbhc-v2.c
+index 4d0cfee..ce7b839 100644
+--- a/sound/soc/codecs/wcd-mbhc-v2.c
++++ b/sound/soc/codecs/wcd-mbhc-v2.c
+@@ -573,7 +573,8 @@ static void mbhc_plug_detect_fn(struct work_struct *work)
+ 		disable_irq_nosync(mbhc->intr_ids->mbhc_hs_ins_intr);
+ 		wcd_mbhc_write_field(mbhc, WCD_MBHC_ELECT_DETECTION_TYPE, 1);
+ 		wcd_mbhc_write_field(mbhc, WCD_MBHC_ELECT_SCHMT_ISRC, 0);
+-		wcd_mbhc_report_plug(mbhc, 0, jack_type);
++		/* A corrected plug type is reported on top of the first one */
++		wcd_mbhc_report_plug(mbhc, 0, jack_type | mbhc->hph_status);
+ 		goto exit;
+ 
+  report_removed:

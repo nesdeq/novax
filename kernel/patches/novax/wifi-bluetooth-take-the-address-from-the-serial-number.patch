@@ -1,0 +1,148 @@
+Subject: [PATCH] wifi, Bluetooth: take the address from the chip's serial number
+
+The firmware files hold no address of the device's own. Make one in the
+driver that knows the serial number and use it for Wi-Fi and Bluetooth.
+They are the same addresses as in ROCKNIX's patch "fix wifi and bt mac",
+so pairings and DHCP leases stay.
+---
+diff --git a/drivers/bluetooth/btqca.c b/drivers/bluetooth/btqca.c
+index 9f54e33..c7628aa 100644
+--- a/drivers/bluetooth/btqca.c
++++ b/drivers/bluetooth/btqca.c
+@@ -6,6 +6,7 @@
+  */
+ #include <linux/module.h>
+ #include <linux/firmware.h>
++#include <linux/soc/qcom/socinfo.h>
+ #include <linux/vmalloc.h>
+ 
+ #include <net/bluetooth/bluetooth.h>
+@@ -713,6 +714,29 @@ static int qca_check_bdaddr(struct hci_dev *hdev, const struct qca_fw_config *co
+ 	return 0;
+ }
+ 
++static int qca_set_serial_bdaddr(struct hci_dev *hdev)
++{
++	u8 mac[sizeof(bdaddr_t)];
++	bdaddr_t bdaddr;
++	int err;
++
++	if (qcom_socinfo_mac_address(mac))
++		return -ENODEV;
++
++	/* Vendor prefix as for Wi-Fi, but the serial number's digits in reverse */
++	bdaddr = (bdaddr_t) {{ mac[3], mac[4], mac[5], mac[2], mac[1], mac[0] }};
++
++	err = qca_set_bdaddr(hdev, &bdaddr);
++	if (err)
++		return err;
++
++	bacpy(&hdev->public_addr, &bdaddr);
++	bacpy(&hdev->bdaddr, &bdaddr);
++	bt_dev_info(hdev, "address from the serial number: %pMR", &bdaddr);
++
++	return 0;
++}
++
+ static void qca_get_nvm_name_by_board(char *fwname, size_t max_size,
+ 		const char *stem, enum qca_btsoc_type soc_type,
+ 		struct qca_btsoc_version ver, u8 rom_ver, u16 bid)
+@@ -995,7 +1019,9 @@ int qca_uart_setup(struct hci_dev *hdev, uint8_t baudrate,
+ 		break;
+ 	}
+ 
+-	err = qca_check_bdaddr(hdev, &config);
++	err = qca_set_serial_bdaddr(hdev);
++	if (err == -ENODEV)
++		err = qca_check_bdaddr(hdev, &config);
+ 	if (err)
+ 		return err;
+ 
+diff --git a/drivers/net/wireless/ath/ath12k/mac.c b/drivers/net/wireless/ath/ath12k/mac.c
+index 0898a55..a6a2633 100644
+--- a/drivers/net/wireless/ath/ath12k/mac.c
++++ b/drivers/net/wireless/ath/ath12k/mac.c
+@@ -7,6 +7,7 @@
+ #include <net/mac80211.h>
+ #include <net/cfg80211.h>
+ #include <linux/etherdevice.h>
++#include <linux/soc/qcom/socinfo.h>
+ 
+ #include "mac.h"
+ #include "core.h"
+@@ -14936,7 +14937,9 @@ static int ath12k_mac_hw_register(struct ath12k_hw *ah)
+ 		u32 ht_cap_info = 0;
+ 
+ 		pdev = ar->pdev;
+-		if (ar->ab->pdevs_macaddr_valid) {
++		if (!qcom_socinfo_mac_address(ar->mac_addr)) {
++			ath12k_info(ab, "address from the serial number: %pM\n", ar->mac_addr);
++		} else if (ar->ab->pdevs_macaddr_valid) {
+ 			ether_addr_copy(ar->mac_addr, pdev->mac_addr);
+ 		} else {
+ 			ether_addr_copy(ar->mac_addr, ar->ab->mac_addr);
+diff --git a/drivers/soc/qcom/socinfo.c b/drivers/soc/qcom/socinfo.c
+index b794ae3..0781768 100644
+--- a/drivers/soc/qcom/socinfo.c
++++ b/drivers/soc/qcom/socinfo.c
+@@ -4,6 +4,7 @@
+  * Copyright (c) 2017-2019, Linaro Ltd.
+  */
+ 
++#include <linux/bcd.h>
+ #include <linux/debugfs.h>
+ #include <linux/err.h>
+ #include <linux/module.h>
+@@ -895,6 +896,32 @@ static void socinfo_debugfs_init(struct qcom_socinfo *qcom_socinfo,
+ static void socinfo_debugfs_exit(struct qcom_socinfo *qcom_socinfo) {  }
+ #endif /* CONFIG_DEBUG_FS */
+ 
++static u32 qcom_serial_num;
++
++/**
++ * qcom_socinfo_mac_address() - make a fixed address from the chip's serial number
++ * @addr: receives 6 bytes: 00:03:7f and the last six decimal digits of the number
++ *
++ * Return: 0, or -ENODEV if the serial number is not known
++ */
++int qcom_socinfo_mac_address(u8 *addr)
++{
++	u32 digits = qcom_serial_num % 1000000;
++
++	if (!qcom_serial_num)
++		return -ENODEV;
++
++	addr[0] = 0x00;
++	addr[1] = 0x03;
++	addr[2] = 0x7f;
++	addr[3] = bin2bcd(digits / 10000);
++	addr[4] = bin2bcd(digits / 100 % 100);
++	addr[5] = bin2bcd(digits % 100);
++
++	return 0;
++}
++EXPORT_SYMBOL_GPL(qcom_socinfo_mac_address);
++
+ static int qcom_socinfo_probe(struct platform_device *pdev)
+ {
+ 	struct qcom_socinfo *qs;
+@@ -929,6 +956,8 @@ static int qcom_socinfo_probe(struct platform_device *pdev)
+ 							le32_to_cpu(info->serial_num));
+ 		if (!qs->attr.serial_number)
+ 			return -ENOMEM;
++
++		qcom_serial_num = le32_to_cpu(info->serial_num);
+ 	}
+ 
+ 	qs->soc_dev = soc_device_register(&qs->attr);
+diff --git a/include/linux/soc/qcom/socinfo.h b/include/linux/soc/qcom/socinfo.h
+index ba823a0..1a600dc 100644
+--- a/include/linux/soc/qcom/socinfo.h
++++ b/include/linux/soc/qcom/socinfo.h
+@@ -112,4 +112,6 @@ enum qcom_socinfo_feature_code {
+ #define SOCINFO_PCn(n)			((n) + 1)
+ #define SOCINFO_PC_RESERVE		(BIT(31) - 1)
+ 
++int qcom_socinfo_mac_address(u8 *addr);
++
+ #endif

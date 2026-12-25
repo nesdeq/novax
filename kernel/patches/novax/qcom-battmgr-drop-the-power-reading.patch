@@ -8,11 +8,11 @@ diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_bat
 index 6eaf0fd..d1ee58b 100644
 --- a/drivers/power/supply/qcom_battmgr.c
 +++ b/drivers/power/supply/qcom_battmgr.c
-@@ -951,7 +951,6 @@ static const enum power_supply_property sm8550_bat_props[] = {
+@@ -920,7 +920,6 @@ static const enum power_supply_property sm8550_bat_props[] = {
  	POWER_SUPPLY_PROP_TIME_TO_EMPTY_AVG,
  	POWER_SUPPLY_PROP_INTERNAL_RESISTANCE,
  	POWER_SUPPLY_PROP_STATE_OF_HEALTH,
 -	POWER_SUPPLY_PROP_POWER_NOW,
  	POWER_SUPPLY_PROP_CHARGE_CONTROL_START_THRESHOLD,
  	POWER_SUPPLY_PROP_CHARGE_CONTROL_END_THRESHOLD,
- 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
+ };
