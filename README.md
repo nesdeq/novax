@@ -22,7 +22,9 @@ Writing a newer image to the same card keeps games, settings and logins.
 
 - **Power profiles:** Balanced and Performance, in Steam's performance menu.
 - **Windows games:** novax's Proton is listed under Properties > Compatibility of a game.
-- **SSH:** put a file `authorized_keys` on the card's `NOVAX` partition and log in as `deck`. There is no password login.
+- **Password:** in Steam, turn on Settings > System > Enable Developer Mode, then use Settings > Developer > Set User Password. There is none until then.
+- **SSH and `sudo`:** `ssh deck@<IP address>` with that password, or with a key after `ssh-copy-id deck@<IP address>`. `sudo` asks for the same password. root cannot log in.
+- **USB drives:** Settings > Storage formats them. A drive with a file system is mounted when it is plugged in.
 
 ## Build
 

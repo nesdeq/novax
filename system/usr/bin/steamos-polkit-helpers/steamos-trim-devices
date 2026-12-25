@@ -1,0 +1,3 @@
+#!/bin/bash
+((EUID == 0)) || exec pkexec --disable-internal-agent /usr/bin/steamos-polkit-helpers/steamos-trim-devices
+exec fstrim --all --quiet-unsupported

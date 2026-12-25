@@ -46,6 +46,8 @@ if [[ ! -e /etc/NetworkManager/conf.d/99-valve-wifi-backend.conf ]]; then
 	done
 fi
 
-systemctl try-restart scx.service || failed=1
+# A restart takes every process out of the scheduler for a moment, so only for another option
+scheduler=$(systemctl show --value --property=MainPID scx.service)
+grep -qszxFe "$LAVD" "/proc/$scheduler/cmdline" || systemctl try-restart scx.service || failed=1
 
 exit "$failed"

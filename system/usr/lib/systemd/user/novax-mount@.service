@@ -1,0 +1,10 @@
+[Unit]
+Description=USB drive %i
+BindsTo=dev-%i.device
+After=dev-%i.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/udisksctl mount --no-user-interaction --block-device /dev/%i
+ExecStop=-/usr/bin/udisksctl unmount --no-user-interaction --block-device /dev/%i

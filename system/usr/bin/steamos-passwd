@@ -1,0 +1,20 @@
+#!/bin/bash
+# steamos-passwd [--has-password|--current-password]: Steam's password dialog. Standard input has the current password, if there is one, and the new one.
+set -euo pipefail
+((EUID == 0)) || exec pkexec --disable-internal-agent /usr/bin/steamos-passwd "$@"
+
+has_password() {
+	[[ $(passwd --status deck) == "deck P "* ]]
+}
+
+if [[ ${1-} == --has-password ]]; then
+	has_password
+	exit
+fi
+if has_password; then
+	IFS= read -r current
+	printf '%s\0' "$current" | unix_chkpwd deck nonull
+fi
+IFS= read -r new
+[[ $new ]]
+chpasswd <<< "deck:$new"

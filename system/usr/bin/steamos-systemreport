@@ -1,0 +1,5 @@
+#!/bin/bash
+# steamos-systemreport: what Steam adds to a system report that the user creates.
+uname --all
+systemctl --no-pager list-units --state=failed
+journalctl --no-pager --boot --priority=warning

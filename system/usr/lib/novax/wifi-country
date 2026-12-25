@@ -1,0 +1,7 @@
+#!/bin/bash
+# wifi-country: allows the Wi-Fi channels of the country that the time zone belongs to.
+set -euo pipefail
+
+zone=$(readlink /etc/localtime)
+country=$(awk -v zone="${zone##*/zoneinfo/}" '$3 == zone { print $1 }' /usr/share/zoneinfo/zone.tab)
+[[ ! $country ]] || iw reg set "$country"

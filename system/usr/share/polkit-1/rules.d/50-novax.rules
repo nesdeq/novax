@@ -1,9 +1,9 @@
 // Steam runs without a password prompt, so it needs these actions granted. polkit understands only ES5.
 polkit.addRule(function (action, subject) {
+    var helper = /^\/usr\/bin\/(steamos-(passwd|reset-tool)|steamos-polkit-helpers\/steamos-(format-device|trim-devices))$/;
     if (subject.user == "deck" &&
-        (/^org\.freedesktop\.(login1|NetworkManager|timedate1)\./.test(action.id) ||
-         (action.id == "org.freedesktop.policykit.exec" &&
-          action.lookup("program") == "/usr/bin/steamos-polkit-helpers/steamos-priv-write"))) {
+        (/^org\.freedesktop\.(hostname1|login1|NetworkManager|timedate1)\./.test(action.id) ||
+         (action.id == "org.freedesktop.policykit.exec" && helper.test(action.lookup("program"))))) {
         return polkit.Result.YES;
     }
 });

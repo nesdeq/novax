@@ -1,0 +1,33 @@
+#!/bin/bash
+# steamos-format-device --device DEVICE [--label LABEL]: turns a USB drive into one file system for games.
+set -euo pipefail
+((EUID == 0)) || exec pkexec --disable-internal-agent /usr/bin/steamos-polkit-helpers/steamos-format-device "$@"
+
+device= label=
+while (($#)); do
+	case $1 in
+		--device) device=$2 && shift ;;
+		--label) label=$2 && shift ;;
+	esac
+	shift
+done
+
+# Android's internal storage has names like a USB drive
+if [[ $(lsblk --nodeps --noheadings --output TYPE,TRAN "$device" | xargs) != "disk usb" ]]; then
+	echo "steamos-format-device: not a USB drive: $device" >&2
+	exit 19
+fi
+
+mounts() { # COMMAND UNIT
+	systemctl --user --machine=deck@ "$1" "novax-mount@$2.service"
+}
+mounts stop "${device##*/}*"
+echo "stage=formatting"
+sfdisk --quiet --wipe always --wipe-partitions always "$device" <<- EOF
+	label: gpt
+	type=linux
+EOF
+udevadm settle
+mkfs.ext4 -q -F -L "$label" -O casefold -T huge -m 0 -E root_owner=1000:1000 "${device}1"
+udevadm settle
+mounts start "${device##*/}1"

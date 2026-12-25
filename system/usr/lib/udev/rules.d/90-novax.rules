@@ -6,7 +6,15 @@ SUBSYSTEM=="block", KERNEL=="mmcblk[0-9]", ATTR{queue/scheduler}="bfq"
 # Android's internal storage: hidden, so nothing offers to format it
 SUBSYSTEM=="block", KERNELS=="1d84000.ufshc", ENV{UDISKS_IGNORE}="1"
 
+# USB drives with games
+SUBSYSTEM=="block", SUBSYSTEMS=="usb", ENV{ID_FS_USAGE}=="filesystem", ENV{SYSTEMD_USER_WANTS}+="novax-mount@%k.service"
+
 SUBSYSTEM=="platform", KERNEL=="a600000.usb", ATTR{power/control}="auto"
+
+ACTION=="add", SUBSYSTEM=="net", ENV{DEVTYPE}=="wlan", RUN+="/usr/lib/novax/wifi-country"
+
+# BTN_BACK is a mouse button to udev, which would make the gamepad a mouse
+SUBSYSTEM=="input", ATTRS{name}=="RetroidPocket Gamepad", ENV{ID_INPUT_MOUSE}="", ENV{ID_INPUT_JOYSTICK}="1"
 
 # Steam's virtual controllers: containers.conf.d/novax.conf passes this directory to Android games
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/vendor}=="28de", ATTRS{id/product}=="11ff", SYMLINK+="input/steam/%k"

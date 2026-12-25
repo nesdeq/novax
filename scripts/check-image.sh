@@ -65,6 +65,7 @@ mount "${loop}p4" "$data"
 [[ $(<"$data/kept") == kept ]] || fail "a new image removed the data"
 
 echo "Boot partition"
+report=$(fsck.vfat -n "${loop}p1" 2>&1) && [[ $report != *Warning* ]] || fail "boot partition: $report"
 mount --options ro "${loop}p1" "$system"
 entry=$system/loader/entries/novax-$version.conf
 field() { awk -v key="$1" '$1 == key { print $2 }' "$entry"; }
@@ -90,7 +91,7 @@ steam=/usr/share/novax/steam/.local/share/Steam
 libraries=$(missing "$steam/steamrtarm64:$steam/lib/aarch64-linux-gnu" "$steam/steamrtarm64" -name pv-runtime -prune -o |
     awk '$2 !~ /^libav(codec\.so\.61|util\.so\.59)$/')
 [[ ! $libraries ]] || fail "missing libraries of Steam:"$'\n'"$libraries"
-for program in pkexec newuidmap newgidmap; do
+for program in sudo pkexec newuidmap newgidmap; do
     [[ -u $system/usr/bin/$program ]] || fail "$program is not setuid root"
 done
 [[ $(getcap "$system/usr/bin/gamescope") == *cap_sys_nice* ]] || fail "gamescope may not raise its priority"
@@ -118,6 +119,41 @@ fi
 systemctl --machine="$machine" start polkit
 warnings=$(journalctl --machine="$machine" --boot --no-pager --quiet --output=cat --unit=polkit --priority=warning)
 [[ ! $warnings ]] || fail "polkit: $warnings"
+
+echo "Password"
+run() {
+    systemd-run --quiet --machine="$machine" --pipe --wait --collect "$@"
+}
+steam_sets() { # ARGUMENT... with the input of Steam's dialog
+    run --uid=deck steamos-passwd "$@" 2>/dev/null
+}
+login() { # USER PASSWORD COMMAND...
+    printf '#!/bin/bash\necho %q\n' "$2" >"$data/askpass"
+    chmod 755 "$data/askpass"
+    run --setenv=SSH_ASKPASS=/home/askpass --setenv=SSH_ASKPASS_REQUIRE=force \
+        ssh -o LogLevel=ERROR -o NumberOfPasswordPrompts=1 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        "$1@localhost" "${@:3}" </dev/null 2>/dev/null
+}
+! steam_sets --has-password || fail "Steam sees a password before there is one"
+! login deck '' true || fail "deck can log in without a password"
+steam_sets <<<first || fail "Steam cannot set the first password"
+steam_sets --has-password || fail "Steam does not see the password"
+! steam_sets --current-password <<<$'wrong\nsecond' || fail "a password can be changed without knowing it"
+! steam_sets <<<second || fail "a password can be replaced without the current one"
+steam_sets --current-password <<<$'first\nsecond' || fail "Steam cannot change the password"
+! login deck first true || fail "the old password still works"
+[[ $(login deck second 'echo second | sudo --stdin id --user') == 0 ]] || fail "deck cannot use sudo over SSH"
+! login deck second sudo --non-interactive true || fail "sudo asks for no password"
+! login root second true || fail "root can log in over SSH"
+
+echo "Gamepad"
+names=$(awk '/^ *evdev:/ { wanted = 1 } wanted && sub(/^ *name: /, "") { print; wanted = 0 }' \
+    "$system/usr/share/inputplumber/devices/50-retroid_pocket_nova.yaml")
+[[ $names ]] || fail "InputPlumber's profile names no input device"
+while read -r name; do
+    grep --quiet --text --fixed-strings "$name" "$kernel/qcs8550-retroidpocket-rpnova.dtb" ||
+        fail "InputPlumber waits for '$name', which the device tree does not name"
+done <<<"$names"
 
 ((failed == 0)) && echo "novax-$version.img passes"
 exit "$failed"

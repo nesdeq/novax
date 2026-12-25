@@ -1,0 +1,3 @@
+#!/bin/bash
+# steamos-devkit-mode --enable|--disable: there is no devkit service here, so it is always off.
+[[ ${1-} == --disable ]]

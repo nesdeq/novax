@@ -1,3 +1,5 @@
+# sendmail needs a mail server.
+app-admin/sudo -sendmail
 dev-lang/rust -clippy -rustfmt rust-src
 gui-wm/gamescope avif libei pipewire systemd -sdl
 # ARM: the kernel's vDSO for 32-bit programs.

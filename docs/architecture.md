@@ -16,7 +16,7 @@ A source-built Gentoo Linux for the Retroid Pocket Nova. It boots from an SD car
 Every package is compiled with the flags below, except these, which only exist as binaries or are used as shipped:
 
 - Steam client (Valve's native ARM64 build)
-- Vendor firmware: audio and compute DSPs, Wi-Fi, video, speaker amplifiers
+- Vendor firmware: audio DSP, GPU, Wi-Fi, Bluetooth, video, speaker amplifiers
 - FEX's x86 root filesystem
 - Wine Mono, Wine Gecko and Xalia, which Proton contains
 - OpenABL and the vendor boot chain, which are already on the device and stay unchanged
@@ -70,7 +70,9 @@ options    root=PARTUUID=<uuid> rootfstype=erofs rootwait ro init=/usr/lib/novax
 
 The image contains partitions 1 and 2. The first start creates 3 and 4 and fills the card. Writing a new image to the card keeps the data partition.
 
-SSH is on only if the boot partition contains a file `authorized_keys`. There is no password login.
+Steam runs as the user `deck`, who has no password until one is set in Steam. SSH runs from the start, but without a password or a key nobody can log in. `sudo` asks for the password, and root cannot log in.
+
+Steam calls programs named `steamos-*` for what a SteamOS device does outside of Steam, such as setting the password, formatting a USB drive or a factory reset. `system/usr/bin` holds this system's versions. A factory reset gives the data partition another label, and the next start formats it.
 
 EROFS was the fastest read-only filesystem and ext4 the best all-round writable one in [Bootlin's SD card tests](https://bootlin.com/pub/conferences/2023/eoss/opdenacker-finding-best-block-filesystem/opdenacker-finding-best-block-filesystem.pdf). Case-insensitive folders serve Windows games.
 
@@ -121,7 +123,7 @@ Linux 7.4 from kernel.org with the Nova's drivers ported onto it. Retroid built 
 - **Device tree:** Retroid's. The one in 7.4 is older and lacks the panel, gamepad, stick LEDs and internal microphones. Its low-power modes for voltage regulators are a tuning candidate.
 - **Patches:** `kernel/patches/series` lists each one with its source and reason. A patch is dropped once upstream contains it.
 - **Firmware:** files use the names in Retroid's device tree. The gyro's sensor data is pinned together with the audio DSP firmware it was captured with.
-- **Configuration:** only what the Nova uses. 512-CPU support, NUMA, KVM and hibernation are removed. `sched_ext`, BTF, ftrace, debugfs and the energy model stay, because `scx_lavd` needs them. Binder stays for Android games.
+- **Configuration:** `kernel/config` lists what the Nova uses, and everything it does not list is off (`allnoconfig`). `sched_ext`, BTF, ftrace, debugfs and the energy model stay, because `scx_lavd` needs them. Binder stays for Android games.
 - **Page size:** 4K, because x86 programs need it.
 - **Optimization:** Clang ThinLTO, `-O3` and `-mtune=cortex-x3`.
 
@@ -205,6 +207,8 @@ Assemble, compress and check the image.
 - [ ] Boot entry, kernel, device tree and partition IDs match
 - [ ] The first start creates system B and a data partition that fills a larger disk, and a reflash keeps the data
 - [ ] The image contains no default password, keys, credentials or build-machine details
+- [ ] Nobody can log in before Steam has set a password. After that, `deck` can log in over SSH and use `sudo` with it, and root cannot log in
+- [ ] The device tree names every input device that InputPlumber waits for
 
 ### 6. First boot on the Nova
 

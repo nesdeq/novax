@@ -1,3 +1,4 @@
+app-admin/sudo
 app-alternatives/awk
 app-alternatives/gzip
 app-alternatives/tar
@@ -30,9 +31,11 @@ sys-apps/grep
 sys-apps/iproute2
 sys-apps/kmod
 sys-apps/less
+sys-apps/pciutils
 sys-apps/sed
 sys-apps/shadow
 sys-apps/systemd
+sys-apps/usbutils
 sys-apps/util-linux
 sys-apps/zram-generator
 sys-auth/polkit
@@ -44,6 +47,9 @@ sys-fs/udisks
 sys-libs/glibc
 sys-libs/timezone-data
 sys-power/upower
+sys-process/btop
 sys-process/htop
 sys-process/procps
+x11-apps/xrandr
 x11-base/xwayland
+x11-misc/xdg-user-dirs
