@@ -18,7 +18,6 @@ SLOT="0"
 KEYWORDS="arm64"
 RESTRICT="binchecks strip"
 
-FONT_CONF=( "${FILESDIR}/70-noto-cjk.conf" )
 FONT_SUFFIX="ttc"
 
 src_unpack() {
