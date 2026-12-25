@@ -84,7 +84,7 @@ FEX_HASH := $({ echo "$fex"; cat "$repo"/proton/patches/FEX/*; } | sha1sum | cut
 include \$(SRCDIR)/Makefile.in
 EOF
 podman run --rm --network=host --volume "$work/proton:$work/proton" --workdir "$build" \
-    --env CARGO_HOME="$work/proton/cargo" "$image" \
+    --env CARGO_HOME="$work/proton/cargo" --env CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse "$image" \
     make CONTAINER=1 BASE_SOURCE_DATE_EPOCH="$time" --jobs="$(nproc)" all
 
 python3 -B "$fixes/compile.py" "$fixes/fixes" "$tool/game_fixes.json"
