@@ -125,7 +125,8 @@ run() {
     systemd-run --quiet --machine="$machine" --pipe --wait --collect "$@"
 }
 steam_sets() { # ARGUMENT... with the input of Steam's dialog
-    run --uid=deck steamos-passwd "$@" 2>/dev/null
+    # pkexec refuses a program whose parent is the first process, so a shell stays in between
+    run --uid=deck bash -c 'steamos-passwd "$@"; exit $?' - "$@" &>/dev/null
 }
 login() { # USER PASSWORD COMMAND...
     printf '#!/bin/bash\necho %q\n' "$2" >"$data/askpass"
