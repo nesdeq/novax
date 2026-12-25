@@ -9,6 +9,8 @@ if (($# == 0)); then
     set -- @novax-base @novax-gaming @novax-tools
 fi
 
+# Portage trusts its index of finished packages, which still lists deleted ones.
+"$enter" emaint --fix binhost
 "$enter" emerge --oneshot --usepkg "${toolchain[@]}"
 # rust-bin only compiles rust; once rust is installed, every package uses that.
 "$enter" emerge --oneshot --usepkg dev-lang/rust

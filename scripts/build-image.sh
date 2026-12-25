@@ -20,7 +20,8 @@ id() { # The same version always gets the same IDs
 
 # Development files, documentation, translations, Python, which only build tools use, and most widths and weights of Noto
 mask=(
-    /usr/include '*.a' '*.la' '/usr/*/pkgconfig' '/usr/*/cmake' /usr/share/aclocal /usr/share/i18n /usr/share/locale
+    /usr/include '*.a' '*.la' '/usr/*/pkgconfig' '/usr/*/cmake' /usr/share/aclocal /usr/share/vulkan/registry '/usr/bin/protoc*'
+    /usr/share/i18n /usr/share/locale
     /usr/share/doc /usr/share/gtk-doc /usr/share/info /usr/share/man
     /usr/share/bash-completion /usr/share/fish /usr/share/zsh
     '/usr/bin/*python*' /usr/bin/pip '/usr/lib/python*' '/usr/lib64/libpython*'
@@ -58,7 +59,7 @@ rm etc/udev/hwdb.bin
 "$enter" systemctl --root="$target" --global preset-all
 
 # The data partition replaces /var, so systemd creates what the packages expect there.
-rm -rf var/{cache/edb,cache/ldconfig,db,lib/gentoo,lib/portage}
+rm -rf var/{cache/edb,cache/ldconfig,db,lib/gentoo,lib/nftables,lib/portage}
 find var -mindepth 1 -type d -printf 'd /%p %#m %U %G\n' -o -type l -printf 'L /%p - - - - %l\n' |
     sort >usr/lib/tmpfiles.d/novax-var.conf
 find var -type f ! -name '.keep*' | while read -r file; do

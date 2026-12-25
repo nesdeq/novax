@@ -50,9 +50,10 @@ echo "First start"
 flash
 start
 sfdisk --verify --quiet "$loop" || fail "partition table"
-[[ $(lsblk --noheadings --raw --output PARTLABEL "$loop" | xargs) == "novax-boot novax-system-a novax-system-b novax-data" ]] || fail "partitions"
-[[ $(sfdisk --list-free --output Sectors --noheadings --quiet "$loop" | awk '{ sum += $1 } END { print sum + 0 }') -le 4096 ]] ||
-    fail "the partitions do not fill the card"
+[[ $(sfdisk --dump "$loop" | awk -F'"' '/name=/ { print $2 }' | xargs) == "novax-boot novax-system-a novax-system-b novax-data" ]] ||
+    fail "partitions"
+# Only the gap in front of the first partition is free.
+[[ $(sfdisk --list-free --quiet "$loop" | awk 'NR > 1 { print $1 }') == 2048 ]] || fail "the partitions do not fill the card"
 mount "${loop}p4" "$data"
 echo kept >"$data/kept"
 detach
@@ -69,22 +70,32 @@ entry=$system/loader/entries/novax-$version.conf
 field() { awk -v key="$1" '$1 == key { print $2 }' "$entry"; }
 cmp "$system$(field linux)" "$kernel/Image" || fail "kernel"
 cmp "$system$(field devicetree)" "$kernel/qcs8550-retroidpocket-rpnova.dtb" || fail "device tree"
-grep --quiet " root=PARTUUID=$(lsblk --noheadings --output PARTUUID "${loop}p2") " "$entry" || fail "the boot entry names another system partition"
+grep --quiet --ignore-case " root=PARTUUID=$(sfdisk --part-uuid "$loop" 2) " "$entry" || fail "the boot entry names another system partition"
 umount "$system"
 
 echo "System partition"
 mount --options ro "${loop}p2" "$system"
-# shellcheck disable=SC2016
-missing=$(chroot "$system" find /usr \( -path /usr/share/guestos -o -path /usr/share/steam -o -path /usr/share/novax \) -prune -o \
-    -type f \( -name '*.so*' -o -perm /111 \) -exec ldd {} + 2>/dev/null |
-    awk '/^\/.*:$/ { file = $1 } /not found/ { print file, $1 }')
-[[ ! $missing ]] || fail "missing libraries:"$'\n'"$missing"
+missing() { # LIBRARY_PATH FIND_ARGUMENT...
+    local path=$1
+    shift
+    # ldd fails for scripts, and then so does find.
+    { chroot "$system" env LD_LIBRARY_PATH="$path" find "$@" -type f \( -name '*.so*' -o -perm /111 \) -exec ldd {} + 2>/dev/null || true; } |
+        awk '/^\/.*:$/ { file = $1 } /not found/ { print file, $1 } END { if (!file) print "nothing checked" }'
+}
+# Only programs that know where to find systemd's other library load libsystemd-core.
+libraries=$(missing "" /usr \( -path /usr/share/guestos -o -path /usr/share/steam -o -path /usr/share/novax -o -name 'libsystemd-core-*' \) -prune -o)
+[[ ! $libraries ]] || fail "missing libraries:"$'\n'"$libraries"
+steam=/usr/share/novax/steam/.local/share/Steam
+# Steam contains a few libraries that nothing uses, and these belong to them.
+libraries=$(missing "$steam/steamrtarm64:$steam/lib/aarch64-linux-gnu" "$steam/steamrtarm64" -name pv-runtime -prune -o |
+    awk '$2 !~ /^libav(codec\.so\.61|util\.so\.59)$/')
+[[ ! $libraries ]] || fail "missing libraries of Steam:"$'\n'"$libraries"
 for program in pkexec newuidmap newgidmap; do
     [[ -u $system/usr/bin/$program ]] || fail "$program is not setuid root"
 done
 [[ $(getcap "$system/usr/bin/gamescope") == *cap_sys_nice* ]] || fail "gamescope may not raise its priority"
 
-awk -F: '$2 !~ /^!?\*$/ { print $1 }' "$system/etc/shadow" | grep . && fail "accounts with a password"
+awk -F: '$2 !~ /^(\*|!\*?)$/ { print $1 }' "$system/etc/shadow" | grep . && fail "accounts with a password"
 [[ ! -s $system/etc/machine-id ]] || fail "machine ID"
 keys=$(find "$system" -name 'ssh_host_*_key' -o -name authorized_keys -o -name loginusers.vdf)
 [[ ! $keys ]] || fail "keys or logins: $keys"
@@ -104,6 +115,9 @@ if ((${#services[@]})); then
     fail "services: ${services[*]}"
     journalctl --machine="$machine" --boot --no-pager "${services[@]/#/--unit=}"
 fi
+systemctl --machine="$machine" start polkit
+warnings=$(journalctl --machine="$machine" --boot --no-pager --quiet --output=cat --unit=polkit --priority=warning)
+[[ ! $warnings ]] || fail "polkit: $warnings"
 
 ((failed == 0)) && echo "novax-$version.img passes"
 exit "$failed"

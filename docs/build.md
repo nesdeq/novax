@@ -10,9 +10,10 @@
 
 ```
 limactl start --name novax-builder --mount-only "$PWD" vm/builder.yaml
+limactl restart novax-builder
 ```
 
-The VM sees this directory read-only and keeps everything it produces under `/srv/novax`.
+The restart activates the kernel that the first start installed. The VM sees this directory read-only and keeps everything it produces under `/srv/novax`.
 
 ## Build the image
 
