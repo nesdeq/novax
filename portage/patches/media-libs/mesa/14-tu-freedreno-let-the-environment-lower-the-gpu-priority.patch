@@ -1,0 +1,49 @@
+Subject: [PATCH] tu, freedreno: let the environment lower a program's GPU priority
+
+Programs that do not ask for a priority all run at the medium one. On
+drm/msm that is one ring, where a frame of Steam's menu waits behind
+every frame that a game has queued. With FD_LOW_PRIORITY=1 a program's
+work runs on the ring below, which the medium one preempts.
+
+A flag in TU_DEBUG would also work, but any flag there disables the early
+return in tu_emit_cache_flush_renderpass().
+
+NovaDeck does the same with a Vulkan layer.
+---
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 02692ec..ec28a13 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -2990,12 +2990,16 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+       const VkDeviceQueueGlobalPriorityCreateInfoKHR *priority_info =
+          vk_find_struct_const(queue_create->pNext,
+                DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_KHR);
++      uint32_t qfi = queue_create->queueFamilyIndex;
++      enum tu_queue_type type = physical_device->queue_families[qfi].type;
++      /* Sparse queues only have the medium priority. */
++      const bool low_priority = type != TU_QUEUE_SPARSE &&
++         debug_get_bool_option("FD_LOW_PRIORITY", false);
+       const VkQueueGlobalPriorityKHR global_priority = priority_info ?
+          priority_info->globalPriority :
+          (TU_DEBUG(HIPRIO) ? VK_QUEUE_GLOBAL_PRIORITY_HIGH_KHR :
++          low_priority ? VK_QUEUE_GLOBAL_PRIORITY_LOW_KHR :
+           VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_KHR);
+-      uint32_t qfi = queue_create->queueFamilyIndex;
+-      enum tu_queue_type type = physical_device->queue_families[qfi].type;
+       device->queues[qfi] = static_cast<struct tu_queue *>(vk_alloc(
+          &device->vk.alloc,
+          queue_create->queueCount * sizeof(struct tu_queue), 8,
+diff --git a/src/gallium/drivers/freedreno/freedreno_context.c b/src/gallium/drivers/freedreno/freedreno_context.c
+index e642299..48e6afe 100644
+--- a/src/gallium/drivers/freedreno/freedreno_context.c
++++ b/src/gallium/drivers/freedreno/freedreno_context.c
+@@ -656,7 +656,8 @@ fd_context_init(struct fd_context *ctx, struct pipe_screen *pscreen,
+       prio = screen->prio_high;
+    else if (flags & PIPE_CONTEXT_HIGH_PRIORITY)
+       prio = screen->prio_high;
+-   else if (flags & PIPE_CONTEXT_LOW_PRIORITY)
++   else if ((flags & PIPE_CONTEXT_LOW_PRIORITY) ||
++            debug_get_bool_option("FD_LOW_PRIORITY", false))
+       prio = screen->prio_low;
+ 
+    /* Some of the stats will get printed out at context destroy, so
