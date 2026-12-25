@@ -1,0 +1,32 @@
+From: Philippe Simons <simons.philippe@gmail.com>
+Subject: [PATCH] steamcompmgr: show Steam's updater
+
+With --steam, only windows that Steam names get the global focus. While the
+client updates itself, nothing has named one yet and the updater's window has no
+app ID, so the screen stays black until the update is installed. Fall back to
+one of Steam's own windows, never to a game.
+
+---
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -4861,6 +4861,20 @@
+ 		{
+ 			focus = vecPossibleFocusWindows[ 0 ];
+ 			localGameFocused = focus->appID != 0;
++		}
++	}
++
++	// Steam's updater has no app ID and runs before Steam controls the focus.
++	if ( !focus && globalFocus && eStrategy == gamescope::VirtualConnectorStrategies::SteamControlled )
++	{
++		for ( steamcompmgr_win_t *candidate : vecPossibleFocusWindows )
++		{
++			if ( window_is_steam( candidate ) )
++			{
++				focus = candidate;
++				localGameFocused = focus->appID != 0;
++				break;
++			}
+ 		}
+ 	}
+ 

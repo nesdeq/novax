@@ -1,0 +1,33 @@
+From: virtudude <virtudude@protonmail.com>
+Subject: [PATCH] steamcompmgr: keep an external overlay window at its own position
+
+An unscaled overlay window is placed in the output's corner, whatever its own
+position is. mangoapp now sizes its window to the HUD, so the position counts.
+paintExternalOverlay() scales such a layer too and keeps the offset in step.
+
+---
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -2774,6 +2774,13 @@
+ 		}
+ 	}
+ 
++	// An unscaled window keeps its own position, so a client can size it to just what it draws.
++	if ( flags & PaintWindowFlag::NoScale )
++	{
++		drawXOffset += w->GetGeometry().nX;
++		drawYOffset += w->GetGeometry().nY;
++	}
++
+ 	WindowTransform_t transform;
+ 	transform.currentScaleRatio = { currentScaleRatio_x, currentScaleRatio_y };
+ 	transform.scale = { float( 1.0 / currentScaleRatio_x ), float( 1.0 / currentScaleRatio_y ) };
+@@ -3287,6 +3294,8 @@
+ 			const float flScale = std::max( uBackupWidth / float( uWidth ), uBackupHeight / float( uHeight ) );
+ 			pLayer->scale.x *= flScale;
+ 			pLayer->scale.y *= flScale;
++			pLayer->offset.x /= flScale;
++			pLayer->offset.y /= flScale;
+ 		}
+ 	};
+ 
