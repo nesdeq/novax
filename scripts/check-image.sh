@@ -54,6 +54,8 @@ sfdisk --verify --quiet "$loop" || fail "partition table"
     fail "partitions"
 # Only the gap in front of the first partition is free.
 [[ $(sfdisk --list-free --quiet "$loop" | awk 'NR > 1 { print $1 }') == 2048 ]] || fail "the partitions do not fill the card"
+# 272 MiB and two slots of 8 GiB. Cards in use have their data there.
+[[ $(partx --show --noheadings --output START --nr 4 "$loop" | xargs) == 34111488 ]] || fail "the data partition starts elsewhere, so an update would format it"
 mount "${loop}p4" "$data"
 echo kept >"$data/kept"
 detach
@@ -63,6 +65,13 @@ flash
 start
 mount "${loop}p4" "$data"
 [[ $(<"$data/kept") == kept ]] || fail "a new image removed the data"
+
+echo "Damaged data partition"
+umount "$data"
+dd if=/dev/zero of="${loop}p4" bs=1024 seek=1 count=1 conv=notrunc status=none # The first superblock
+start
+mount "${loop}p4" "$data"
+[[ $(<"$data/kept") == kept ]] || fail "a damaged superblock removed the data"
 
 echo "Boot partition"
 report=$(fsck.vfat -n "${loop}p1" 2>&1) && [[ $report != *Warning* ]] || fail "boot partition: $report"
@@ -127,6 +136,8 @@ run() {
 }
 action=$(run busctl call org.freedesktop.UPower /org/freedesktop/UPower org.freedesktop.UPower GetCriticalAction)
 [[ $action == 's "PowerOff"' ]] || fail "with an empty battery the system does: $action"
+run --uid=deck bash -c '/usr/bin/steamos-polkit-helpers/steamos-set-timezone Asia/Tokyo; exit $?' &&
+    [[ $(run readlink /etc/localtime) == */Asia/Tokyo ]] || fail "Steam cannot set the time zone"
 [[ $(run --uid=deck bash -lc 'uv --version && echo "$PATH"') == uv\ *$'\n'/home/deck/.local/bin:* ]] || fail "uv or its programs are not found"
 
 echo "Password"

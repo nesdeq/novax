@@ -9,19 +9,24 @@ setup=$XDG_RUNTIME_DIR/steamos-oobe-image
 # Games of a session that ended without closing them
 systemctl --user stop 'app-steam-app*.scope'
 
-# .steam is copied last, so it marks a complete copy
+# .steam appears once everything is on the card, so it marks a complete copy
 if [[ ! -e $HOME/.steam ]]; then
 	used() { df --block-size=1 --output=used "$HOME" | tail -n 1; }
 	mkdir -p "$HOME/.local/share"
 	size=$(du --bytes --summarize "$seed" | cut -f 1)
 	before=$(used)
-	cp -dR --preserve=mode,timestamps "$seed/.local/share/Steam" "$HOME/.local/share" &
+	{
+		cp -dR --preserve=mode,timestamps "$seed/.local/share/Steam" "$HOME/.local/share"
+		rm -rf "$HOME/.steam.new"
+		cp -dR "$seed/.steam" "$HOME/.steam.new"
+		sync --file-system "$HOME"
+	} &
 	while kill -0 $! 2>/dev/null; do
 		echo $((100 * ($(used) - before) / size))
 		sleep 0.2
 	done | /usr/lib/novax/progress "Installing Steam"
 	wait $!
-	cp -dR "$seed/.steam" "$HOME"
+	mv --no-target-directory "$HOME/.steam.new" "$HOME/.steam"
 fi
 
 # Steam shows its first setup as long as /etc/steamos-oobe-image leads to a file
@@ -40,10 +45,7 @@ export GAMESCOPE_NV12_COLORSPACE=k_EStreamColorspace_BT601
 export GAMESCOPE_DISABLE_ASYNC_FLIPS=1
 
 export STEAM_DISPLAY_REFRESH_LIMITS=60,120
-export STEAM_GAMESCOPE_COLOR_MANAGED=1
-export STEAM_GAMESCOPE_VIRTUAL_WHITE=1
 export STEAM_ENABLE_VOLUME_HANDLER=1
-export STEAM_DISABLE_AUDIO_DEVICE_SWITCHING=1
 export STEAM_ALLOW_DRIVE_ADOPT=1 STEAM_ALLOW_DRIVE_UNMOUNT=1
 export STEAMOS_STEAM_REBOOT_SENTINEL=$XDG_RUNTIME_DIR/steam-reboot
 export STEAMOS_STEAM_SHUTDOWN_SENTINEL=$XDG_RUNTIME_DIR/steam-shutdown
@@ -54,11 +56,10 @@ export XCURSOR_THEME=DMZ-White XCURSOR_SIZE=48
 export mesa_glthread=true
 export VKD3D_SWAPCHAIN_LATENCY_FRAMES=3
 export PROTON_USE_XALIA=0
-export PREFER_VULKAN=1
 export STEAMLINK_V4L2_RESET_AFTER_LAST_BUF=1
 # Games run on the five large cores, so they must not count the small ones
 export STEAM_LAUNCH_WRAPPER_AFFINITY_LIST=0xf8
-export WINE_CPU_TOPOLOGY=5:3,4,5,6,7 PROTON_CPU_TOPOLOGY=5:3,4,5,6,7
+export WINE_CPU_TOPOLOGY=5:3,4,5,6,7
 # Android games open as a flat window and accept Steam's virtual controller
 export APP_WANTS_FLATSCREEN=true
 export LEPTON_ENV_SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=1

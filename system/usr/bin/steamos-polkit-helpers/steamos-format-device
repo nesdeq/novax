@@ -12,8 +12,10 @@ while (($#)); do
 	shift
 done
 
+# A link could lead somewhere else after the check
+device=$(readlink -f "$device" || true)
 # Android's internal storage has names like a USB drive
-if [[ $(lsblk --nodeps --noheadings --output TYPE,TRAN "$device" | xargs) != "disk usb" ]]; then
+if [[ ! $device =~ ^/dev/sd[a-z]+$ || $(lsblk --nodeps --noheadings --output TYPE,TRAN "$device" | xargs) != "disk usb" ]]; then
 	echo "steamos-format-device: not a USB drive: $device" >&2
 	exit 19
 fi

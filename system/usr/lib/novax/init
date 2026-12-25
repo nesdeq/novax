@@ -27,8 +27,11 @@ create_partitions() {
 	partx --update "$device"
 }
 
-formatted() {
-	[[ $data && $(blkid --probe --match-tag LABEL --output value "$data") == novax-data ]]
+formatted() { # A damaged or unreadable file system counts too: e2fsck repairs it from the second superblock or stops the start
+	local report
+	[[ $data ]] || return
+	report=$(dumpe2fs -h "$data" 2>&1) || report=$(dumpe2fs -h -o superblock=32768 -o blocksize=4096 "$data" 2>&1) || :
+	[[ $report == *"volume name:   novax-data"* || $report != *"volume name:"* && $report != *"Bad magic"* ]]
 }
 
 format_data() { # mkfs.ext4 counts "524288/31116288" and goes back with backspaces

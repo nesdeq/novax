@@ -1,0 +1,139 @@
+Subject: [PATCH] wifi: Leave power saving to the power profile
+
+Steam asks for power saving at every start, because that is its default.
+Storing the request took the setting away from the power profile for good.
+Power saving that is on now means that the profile decides, and only
+turning it off in Steam is stored.
+---
+diff --git a/steamos-manager/src/wifi.rs b/steamos-manager/src/wifi.rs
+index ae05ffe..80bfbc2 100644
+--- a/steamos-manager/src/wifi.rs
++++ b/steamos-manager/src/wifi.rs
+@@ -25,6 +25,7 @@ use tokio::time::sleep;
+ use tracing::{debug, error};
+ use udev::{Event, EventType};
+ 
++use crate::power::platform_profile_driver;
+ use crate::process::{run_script, script_output};
+ use crate::systemd::{JobMode, SystemdUnit, daemon_reload};
+ use crate::udev::single_poll;
+@@ -423,16 +424,25 @@ pub(crate) async fn get_wifi_power_management_state() -> Result<WifiPowerManagem
+ }
+ 
+ pub(crate) async fn set_wifi_power_management_state(state: WifiPowerManagement) -> Result<()> {
+-    // Manually set power management for runtime
+-    let str_state = match state {
+-        WifiPowerManagement::Disabled => "off",
+-        WifiPowerManagement::Enabled => "on",
+-    };
++    if state == WifiPowerManagement::Enabled {
++        // Steam sends this default at every start, so it leaves the setting to the power profile
++        return match fs::remove_file(path(WIFI_BACKEND_FILE)).await {
++            Ok(()) => {
++                let driver = platform_profile_driver().await?;
++                let mut driver = driver.lock().await;
++                let profile = driver.get_platform_profile().await?;
++                driver.set_platform_profile(&profile).await
++            }
++            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
++            Err(error) => Err(error.into()),
++        };
++    }
+ 
++    // Manually set power management for runtime
+     for iface in list_wifi_interfaces().await? {
+         run_script(
+             "/usr/bin/iw",
+-            &["dev", iface.as_str(), "set", "power_save", str_state],
++            &["dev", iface.as_str(), "set", "power_save", "off"],
+         )
+         .await
+         .inspect_err(|message| error!("Error setting Wi-Fi power management state: {message}"))?;
+@@ -509,9 +519,15 @@ pub(crate) async fn generate_wifi_dump() -> Result<PathBuf> {
+ mod test {
+     use super::*;
+ 
++    use std::collections::HashMap;
+     use std::ffi::OsStr;
+     use tokio::fs::{create_dir_all, read_to_string, remove_dir, try_exists, write};
+ 
++    use crate::daemon::set_root;
++    use crate::hardware::{
++        CustomPerformanceProfile, DeviceConfig, PerformanceProfileConfig,
++        PlatformProfileDriverConfig,
++    };
+     use crate::systemd::test::{MockManager, MockUnit};
+     use crate::testing::Connections;
+     use crate::{enum_on_off, enum_roundtrip, testing};
+@@ -638,6 +654,71 @@ mod test {
+         assert!(!try_exists(path(WIFI_BACKEND_FILE)).await.unwrap());
+     }
+ 
++    #[tokio::test]
++    async fn test_enable_wifi_power_management_applies_the_profile() {
++        let mut h = testing::start();
++        set_root(true);
++        let connection = h.new_dbus().await.expect("dbus");
++        h.populate_connections(Connections::System).await.unwrap();
++        connection
++            .request_name("org.freedesktop.systemd1")
++            .await
++            .expect("request_name");
++        let object_server = connection.object_server();
++        object_server
++            .at("/org/freedesktop/systemd1", MockManager::default())
++            .await
++            .expect("at");
++        let unit_path = "/org/freedesktop/systemd1/unit/profile_40Performance_2eservice";
++        object_server
++            .at(unit_path, MockUnit::default())
++            .await
++            .expect("at");
++        let unit = object_server
++            .interface::<_, MockUnit>(unit_path)
++            .await
++            .unwrap();
++
++        let config = DeviceConfig {
++            performance_profile: Some(PerformanceProfileConfig {
++                suggested_default: String::from("Performance"),
++                driver: PlatformProfileDriverConfig::Custom {
++                    profiles: HashMap::from_iter([(
++                        String::from("Performance"),
++                        CustomPerformanceProfile {
++                            cpufreq: Vec::new(),
++                            gpu_performance_level: None,
++                            unit: Some(String::from("profile@Performance.service")),
++                        },
++                    )]),
++                },
++            }),
++            ..DeviceConfig::default()
++        };
++        h.test.set_device_config(config).await;
++        platform_profile_driver().await.unwrap();
++
++        create_dir_all(path(WIFI_BACKEND_PATHS.last().unwrap()))
++            .await
++            .expect("create_dir_all");
++        write(path(WIFI_BACKEND_FILE), "[connection]\nwifi.powersave=2\n")
++            .await
++            .expect("write");
++        unit.get_mut().await.active = String::from("inactive");
++        set_wifi_power_management_state(WifiPowerManagement::Enabled)
++            .await
++            .unwrap();
++        assert!(!try_exists(path(WIFI_BACKEND_FILE)).await.unwrap());
++        assert_eq!(unit.get().await.active, "active");
++
++        // The profile already decides
++        unit.get_mut().await.active = String::from("inactive");
++        set_wifi_power_management_state(WifiPowerManagement::Enabled)
++            .await
++            .unwrap();
++        assert_eq!(unit.get().await.active, "inactive");
++    }
++
+     #[tokio::test]
+     async fn test_set_nm_settings_no_restart() {
+         let mut h = testing::start();

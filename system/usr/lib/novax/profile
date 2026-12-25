@@ -32,7 +32,7 @@ done
 
 put /sys/class/devfreq/3d00000.gpu/polling_interval "$GPU_POLLING_MS"
 
-# steamos-manager writes this file once the user sets Wi-Fi power saving in Steam
+# steamos-manager keeps this file while Wi-Fi power saving is turned off in Steam
 if [[ ! -e /etc/NetworkManager/conf.d/99-valve-wifi-backend.conf ]]; then
 	[[ $WIFI_POWER_SAVE == on ]] && powersave=3 || powersave=2
 	mkdir -p /run/NetworkManager/conf.d

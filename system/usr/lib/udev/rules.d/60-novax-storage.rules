@@ -1,0 +1,3 @@
+# Android's internal storage: hidden, so nothing offers to format it and its 110 partitions don't slow down the start
+ACTION!="remove", SUBSYSTEM=="block", KERNELS=="1d84000.ufshc", \
+  ENV{UDISKS_IGNORE}="1", ENV{SYSTEMD_READY}="0", ENV{UDEV_DISABLE_PERSISTENT_STORAGE_RULES_FLAG}="1"

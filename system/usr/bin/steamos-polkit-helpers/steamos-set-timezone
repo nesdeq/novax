@@ -1,2 +1,5 @@
 #!/bin/bash
-exec timedatectl set-timezone "$1"
+# steamos-set-timezone ZONE: also allows the Wi-Fi channels of the zone's country.
+((EUID == 0)) || exec pkexec --disable-internal-agent /usr/bin/steamos-polkit-helpers/steamos-set-timezone "$1"
+timedatectl set-timezone -- "$1" || exit
+/usr/lib/novax/wifi-country || true

@@ -3,13 +3,17 @@ ACTION=="remove", GOTO="novax_end"
 # Keeps the system responsive while a game downloads to the card
 SUBSYSTEM=="block", KERNEL=="mmcblk[0-9]", ATTR{queue/scheduler}="bfq"
 
-# Android's internal storage: hidden, so nothing offers to format it
-SUBSYSTEM=="block", KERNELS=="1d84000.ufshc", ENV{UDISKS_IGNORE}="1"
-
 # USB drives with games
 SUBSYSTEM=="block", SUBSYSTEMS=="usb", ENV{ID_FS_USAGE}=="filesystem", ENV{SYSTEMD_USER_WANTS}+="novax-mount@%k.service"
 
 SUBSYSTEM=="platform", KERNEL=="a600000.usb", ATTR{power/control}="auto"
+# The internal storage is not used: power it off when idle, together with its PHY
+SUBSYSTEM=="platform", KERNEL=="1d84000.ufshc", TEST=="rpm_lvl", ATTR{rpm_lvl}="5"
+# Turns the fan's supply off together with the fan, also in sleep
+SUBSYSTEM=="hwmon", ATTR{name}=="pwmfan", ATTR{pwm1_enable}="3"
+
+# InputPlumber waits until udev knows an IIO device, and udev only stores one with a property. This is the ADC of the power management chip.
+SUBSYSTEM=="iio", ENV{ID_NOVAX_ADC}="1"
 
 ACTION=="add", SUBSYSTEM=="net", ENV{DEVTYPE}=="wlan", RUN+="/usr/lib/novax/wifi-country"
 
