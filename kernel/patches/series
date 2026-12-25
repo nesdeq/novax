@@ -156,6 +156,7 @@ novax/soundwire-qcom-allow-unused-ports.patch  # False error about a port that t
 novax/qrtr-announce-services-after-the-hello.patch  # False error if the audio DSP says hello before the kernel does
 novax/qcom-battmgr-drop-the-power-reading.patch  # The battery reported 42 W at 1.5 W
 novax/panel-il97680a-keep-the-brightness-while-the-panel-is-off.patch  # Setting the brightness failed until the first picture
+novax/mmc-leave-waiting-requests-to-the-scheduler.patch  # Every read from the SD card waited behind up to 64 writes
 novax/asoc-qcom-build-only-the-audioreach-drivers.patch  # The sound card's option also built the drivers for older chips
 novax/rust-allow-btf-with-lto.patch  # LAVD needs BTF, Android games need Rust Binder, and LTO excluded the combination
 novax/arm64-name-the-unused-atomic-parameters.patch  # Compiler warnings in 0505

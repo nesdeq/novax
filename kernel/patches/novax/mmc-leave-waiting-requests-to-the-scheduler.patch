@@ -1,0 +1,33 @@
+Subject: [PATCH] mmc: core: leave waiting requests to the I/O scheduler
+
+Without a command queue the card works on one request while the driver
+prepares the next. The queue offered 64 slots all the same, so blk-mq took
+up to 64 writes out of the I/O scheduler at once, and a read that arrived
+afterwards waited for all of them.
+
+Offer the two slots that are used. nr_requests follows from them and drops
+from 128 to 4, which keeps the scheduler's own queue short as well.
+
+Slowest 1 % of 4 KB reads with BFQ while two programs write, measured on an
+emulated drive with the speed of a card:
+
+                 64 slots        2 slots
+  22 MB/s      214 to 344 ms   28 to 49 ms
+  90 MB/s      125 to 261 ms    8 to 15 ms
+
+The write speed is the same.
+---
+diff --git a/drivers/mmc/core/queue.c b/drivers/mmc/core/queue.c
+--- a/drivers/mmc/core/queue.c
++++ b/drivers/mmc/core/queue.c
+@@ -420,8 +420,8 @@ static inline bool mmc_merge_capable(struct mmc_host *host)
+ 	return host->caps2 & MMC_CAP2_MERGE_CAPABLE;
+ }
+
+-/* Set queue depth to get a reasonable value for q->nr_requests */
+-#define MMC_QUEUE_DEPTH 64
++/* One request on the card and one prepared: a read cannot overtake what is queued here */
++#define MMC_QUEUE_DEPTH 2
+
+ /**
+  * mmc_init_queue - initialise a queue structure.
