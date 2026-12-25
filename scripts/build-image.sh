@@ -61,15 +61,20 @@ rm etc/udev/hwdb.bin
 "$enter" systemctl --root="$target" preset-all
 "$enter" systemctl --root="$target" --global preset-all
 
-# The data partition replaces /var, so systemd creates what the packages expect there.
+# The data partition replaces /var, so systemd creates what the packages expect there and have no rule for.
 rm -rf var/{cache/edb,cache/ldconfig,db,lib/gentoo,lib/nftables,lib/portage}
-find var -mindepth 1 -type d -printf 'd /%p %#m %U %G\n' -o -type l -printf 'L /%p - - - - %l\n' |
-    sort >usr/lib/tmpfiles.d/novax-var.conf
+find var -mindepth 1 -type d -printf 'd /%p %#m %U %G\n' -o -type l -printf 'L /%p - - - - %l\n' | sort |
+    awk 'FNR == NR { if ($1 ~ /^[dDvqQL]/) known[$2]; next } !($2 in known)' <(cat usr/lib/tmpfiles.d/*.conf) - >"$root/var/tmp/novax-var.conf"
+mv "$root/var/tmp/novax-var.conf" usr/lib/tmpfiles.d
 find var -type f ! -name '.keep*' | while read -r file; do
     echo "/$file is on the data partition and would be missing" >&2
     exit 1
 done
 rm -rf var/*
+# systemd wants to set these at every start, which fails on a read-only system.
+install -d -m 755 srv
+install -d -m 700 root/.ssh
+chmod 555 .
 : >etc/.updated
 # systemd never starts with a clock older than this file, and mkfs.erofs gives it the time of the commit.
 : >usr/lib/clock-epoch
