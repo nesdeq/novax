@@ -25,17 +25,17 @@ mkdir -p "$steam"/{package,lib/aarch64-linux-gnu} "$home/.steam"
 # A few links have backslashes in their paths, which only the updater can handle.
 unzip -q "$feed/$first".zip.[!v]* -x '*\\*' -d "$steam"
 chmod 755 "$steam/steamrtarm64/steam"
-tar -xf "$work/dl/steam-runtime-steamrt-arm64.tar.xz" -C "$steam"
-# The ARM client runs outside its runtime, but needs these libraries from it.
-cd "$steam/lib/aarch64-linux-gnu"
-runtime=$(echo ../../steam-runtime-steamrt-arm64/steamrt3c_platform_*/files/lib/aarch64-linux-gnu)
+# The ARM client runs outside its runtime, but needs these libraries from it. Copies, because an update replaces the runtime.
+runtime=$(mktemp -d)
+trap 'rm -rf "$runtime"' EXIT
+tar -xf "$work/dl/steam-runtime-steamrt-arm64.tar.xz" -C "$runtime"
 for library in libFLAC.so.8 libSDL2-2.0.so.0 libasyncns.so.0 libatk-1.0.so.0 libatk-bridge-2.0.so.0 libatspi.so.0 \
     libavahi-client.so.3 libavahi-common.so.3 libbrotlicommon.so.1 libbrotlidec.so.1 libcups.so.2 libgdk-x11-2.0.so.0 \
     libgdk_pixbuf-2.0.so.0 libgssapi_krb5.so.2 libgtk-x11-2.0.so.0 libibus-1.0.so.5 libk5crypto.so.3 libkrb5.so.3 \
     libkrb5support.so.0 libopenal.so.1 libpulse.so.0 libsndfile.so.1 libssh2.so.1 libvdpau.so.1 \
     pulseaudio/libpulsecommon-16.1.so; do
-    ln -s "$runtime/$library"* "${library##*/}"
-    [[ -e ${library##*/} ]]
+    cp "$runtime"/steam-runtime-steamrt-arm64/steamrt3c_platform_*/files/lib/aarch64-linux-gnu/"$library"* \
+        "$steam/lib/aarch64-linux-gnu/${library##*/}"
 done
 for link in steam: root: sdk32:/linux32 sdk64:/linux64 sdkarm64:/linuxarm64 bin32:/ubuntu12_32 bin64:/ubuntu12_64; do
     ln -s "../.local/share/Steam${link#*:}" "$home/.steam/${link%:*}"
