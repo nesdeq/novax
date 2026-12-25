@@ -395,7 +395,10 @@ src_install() {
 
 	cd rootfs/usr || die
 	insinto /usr/share
-	doins -r share/{dbus-1,inputplumber,polkit-1}
+	doins -r share/{inputplumber,polkit-1}
+	# Its D-Bus service file is a leftover from a demo
+	insinto /usr/share/dbus-1
+	doins -r share/dbus-1/system.d
 	systemd_dounit lib/systemd/system/*.service
 	udev_dorules lib/udev/rules.d/*.rules
 	insinto /usr/lib/udev/hwdb.d
