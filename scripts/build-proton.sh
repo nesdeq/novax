@@ -75,7 +75,7 @@ rm -rf "$build"
 mkdir -p "$build" "$work/proton/cargo"
 fex=$(git -C FEX rev-parse HEAD)
 cat >"$build/Makefile" <<EOF
-SRCDIR := $src
+SRCDIR := /proton/src
 BUILD_NAME := novax Proton ${tag#experimental-}
 INTERNAL_TOOL_NAME := novax-proton
 TARGET_ARCH := arm64
@@ -83,8 +83,9 @@ FEX_VERSION := FEX-${fex:0:7}-novax
 FEX_HASH := $({ echo "$fex"; cat "$repo"/proton/patches/FEX/*; } | sha1sum | cut -d ' ' -f 1)
 include \$(SRCDIR)/Makefile.in
 EOF
-podman run --rm --network=host --volume "$work/proton:$work/proton" --workdir "$build" \
-    --env CARGO_HOME="$work/proton/cargo" --env CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse "$image" \
+# The path and the host name end up in Proton's files, so they are the same on every machine.
+podman run --rm --network=host --hostname=novax --volume "$work/proton:/proton" --workdir /proton/build \
+    --env CARGO_HOME=/proton/cargo --env CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse "$image" \
     make CONTAINER=1 BASE_SOURCE_DATE_EPOCH="$time" --jobs="$(nproc)" all
 
 python3 -B "$fixes/compile.py" "$fixes/fixes" "$tool/game_fixes.json"
