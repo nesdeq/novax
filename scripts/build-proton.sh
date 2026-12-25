@@ -19,6 +19,10 @@ declare -A newer=(
     [gst-orc]=6b2ee01b87dcc11c3d9178e4b48728abf81195f8
     [gstreamer]=3ced45da096032bdac8e0922faa492a079c3180e
 )
+# Large trees of which Proton uses only these files
+declare -A parts=(
+    [openvr]="/bin/win32/openvr_api.dll /bin/win64/openvr_api.dll"
+)
 
 time=$(git -c safe.directory="$repo" -C "$repo" log -1 --format=%ct -- proton scripts/build-proton.sh)
 
@@ -26,25 +30,27 @@ mkdir -p "$work/dl" "$src"
 "$repo/scripts/fetch.sh" "$work/dl" <"$repo/sources.lock"
 podman image exists "$image" || podman pull --quiet "$image"
 
-fetch_tree() { # DIR URL COMMIT: without history, but with the submodules it pins
-    local attempt=1 key path name pin
+fetch_tree() { # DIR URL COMMIT [FILE...]: without history, but with the submodules it pins, or only the FILEs
+    local git=(git -C "$1" -c http.version=HTTP/1.1) attempt=1 key path name pin part
     if [[ ! -e $1/.git ]]; then
         git init --quiet "$1"
-        git -C "$1" remote add origin "$2"
+        "${git[@]}" remote add origin "$2"
     fi
-    until git -C "$1" cat-file -e "$3^{commit}" 2>/dev/null ||
-        git -C "$1" -c http.version=HTTP/1.1 fetch --quiet --depth 1 origin "$3"; do
+    until "${git[@]}" cat-file -e "$3^{commit}" 2>/dev/null ||
+        "${git[@]}" fetch --quiet --depth 1 ${4:+--filter=blob:none} origin "$3"; do
         ((attempt++ < 5)) || return 1
     done
-    git -C "$1" checkout --quiet --force "$3"
+    [[ ! ${4:-} ]] || "${git[@]}" sparse-checkout set --no-cone "${@:4}"
+    "${git[@]}" checkout --quiet --force "$3"
     [[ -e $1/.gitmodules ]] || return 0
-    git -C "$1" submodule --quiet init
+    "${git[@]}" submodule --quiet init
     while read -r key path; do
         name=${key#submodule.}
-        # Not every entry has a commit, and FEX's *-bins are only test programs
-        pin=$(git -C "$1" rev-parse --quiet --verify ":$path") && [[ $path != *-bins ]] || continue
-        fetch_tree "$1/$path" "$(git -C "$1" config "submodule.${name%.path}.url")" "${newer[$path]:-$pin}"
-    done < <(git -C "$1" config --file .gitmodules --get-regexp '\.path$')
+        # Not every entry has a commit. FEX's *-bins and GStreamer's medias are only for tests.
+        pin=$("${git[@]}" rev-parse --quiet --verify ":$path") && [[ $path != *-bins && $path != */medias ]] || continue
+        read -ra part <<<"${parts[$path]:-}"
+        fetch_tree "$1/$path" "$("${git[@]}" config "submodule.${name%.path}.url")" "${newer[$path]:-$pin}" "${part[@]}"
+    done < <("${git[@]}" config --file .gitmodules --get-regexp '\.path$')
 }
 fetch_tree "$src" https://github.com/ValveSoftware/Proton.git "$commit"
 cd "$src"
@@ -63,11 +69,7 @@ mkdir -p contrib
 cp "$work"/dl/{wine-gecko,wine-mono,xalia}-* contrib
 
 # Armada's game fixes come without a license, so they are fetched instead of kept in this repository
-rm -rf "$work/proton/armada"
-git init --quiet "$work/proton/armada"
-git -C "$work/proton/armada" remote add origin https://github.com/armada-os/armada.git
-git -C "$work/proton/armada" fetch --quiet --depth 1 --filter=blob:none origin "$armada"
-git -C "$work/proton/armada" checkout --quiet "$armada" -- packages/armada-proton/game-fixes
+fetch_tree "$work/proton/armada" https://github.com/armada-os/armada.git "$armada" /packages/armada-proton/game-fixes/
 
 rm -rf "$build"
 mkdir -p "$build" "$work/proton/cargo"
