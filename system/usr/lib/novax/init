@@ -1,8 +1,10 @@
 #!/bin/bash
 # init: the first process. Mounts the data partition, creates it on the first start, then runs systemd.
 set -euo pipefail
+shopt -s inherit_errexit
 export PATH=/usr/bin
-trap 'echo "novax: the system cannot start (line $LINENO)" >&2' ERR
+log=
+trap 'printf "%s\n" "$log" "novax: the system cannot start (line $LINENO)" >&2' ERR
 
 slot_size=8GiB
 
@@ -13,16 +15,9 @@ data_partition() { # The partitions are 1 boot, 2 system A, 3 system B, 4 data
 	done
 }
 
-mount -t proc -o nosuid,nodev,noexec proc /proc
-mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
-
-disk=$(readlink -f "/sys/dev/block/$(mountpoint -d /)/..")
-data=$(data_partition)
-
-if [[ ! $data ]]; then
-	echo "Preparing the memory card for the first start."
-	device=/dev/${disk##*/}
-	edit=(sfdisk --quiet --force --no-reread --no-tell-kernel --wipe never --wipe-partitions never)
+create_partitions() {
+	local device=/dev/${disk##*/}
+	local edit=(sfdisk --quiet --force --no-reread --no-tell-kernel --wipe never --wipe-partitions never)
 	"${edit[@]}" --relocate gpt-bak-std "$device"
 	"${edit[@]}" --partno 2 "$device" <<< ", $slot_size"
 	"${edit[@]}" --append "$device" <<- EOF
@@ -30,16 +25,40 @@ if [[ ! $data ]]; then
 		name=novax-data
 	EOF
 	partx --update "$device"
-	data=$(data_partition)
-fi
+}
 
-# The file system survives when a new image is written to the card.
-if [[ $(blkid --probe --match-tag LABEL --output value "$data") != novax-data ]]; then
-	mkfs.ext4 -q -F -L novax-data -O casefold -T huge -m 1 "$data"
+formatted() {
+	[[ $data && $(blkid --probe --match-tag LABEL --output value "$data") == novax-data ]]
+}
+
+format_data() { # mkfs.ext4 counts "524288/31116288" and goes back with backspaces
+	mkfs.ext4 -F -L novax-data -O casefold -T huge -m 1 "$data" | while read -rd $'\b' step; do
+		[[ ! $step =~ ([0-9]+)/([0-9]+) ]] || echo $((100 * BASH_REMATCH[1] / BASH_REMATCH[2]))
+	done >&"$bar"
+}
+
+mount -t proc -o nosuid,nodev,noexec proc /proc
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+# Bash needs it for >(), and systemd creates it only later
+[[ -e /dev/fd ]] || ln -s /proc/self/fd /dev/fd
+
+disk=$(readlink -f "/sys/dev/block/$(mountpoint -d /)/..")
+data=$(data_partition)
+
+if ! formatted; then
+	exec {bar}> >(exec /usr/lib/novax/progress "Preparing the memory card")
+	if [[ ! $data ]]; then
+		log=$(create_partitions 2>&1)
+		data=$(data_partition)
+	fi
+	# The file system survives when a new image is written to the card. For a factory reset it gets another label.
+	formatted || log=$(format_data 2>&1)
+	exec {bar}>&-
+	wait $!
 fi
 
 # Up to 3, e2fsck has repaired everything it found.
-e2fsck -p "$data" || (($? < 4)) || e2fsck -y "$data" || (($? < 4))
+log=$(e2fsck -p "$data" 2>&1) || (($? < 4)) || log=$(e2fsck -y "$data" 2>&1) || (($? < 4))
 mount -o noatime "$data" /home
 
 mkdir -p /home/.novax/{var,etc,etc-work}

@@ -46,6 +46,9 @@ NAME=novax
 ID=novax
 ID_LIKE=gentoo
 VERSION_ID=$version
+VERSION_CODENAME=nova
+VARIANT_ID=retroid-pocket-nova
+BUILD_ID=$(date --utc --date="@$time" +%Y%m%d).$(git -c safe.directory="$repo" -C "$repo" rev-parse --short HEAD)
 PRETTY_NAME="novax $version"
 EOF
 
@@ -99,7 +102,8 @@ dd if="$root/var/tmp/image/system" of="$image" bs=1M seek="$system_start" conv=n
 export SOURCE_DATE_EPOCH=$time
 export MTOOLS_SKIP_CHECK=1
 fat=$image@@${boot_start}M
-mkfs.vfat --invariant -F 32 -n NOVAX --offset $((boot_start * mib / 512)) "$image" $((boot_size * mib / 1024)) >/dev/null
+# With the default cluster size there are fewer than the 65525 clusters of a FAT32, and macOS refuses to mount it.
+mkfs.vfat --invariant -F 32 -s 4 -n NOVAX --offset $((boot_start * mib / 512)) "$image" $((boot_size * mib / 1024)) >/dev/null
 mmd -i "$fat" ::loader ::loader/entries ::novax "::novax/$version"
 mcopy -i "$fat" "$kernel"/{Image,"$dtb"} "::novax/$version"
 mcopy -i "$fat" - "::loader/entries/novax-$version.conf" <<EOF
@@ -108,7 +112,7 @@ version    $version
 sort-key   novax
 linux      /novax/$version/Image
 devicetree /novax/$version/$dtb
-options    root=PARTUUID=$(id system) rootfstype=erofs rootwait ro init=/usr/lib/novax/init quiet loglevel=3 console=tty0 vt.global_cursor_default=0 systemd.gpt_auto=0 allow_mismatched_32bit_el0 irqaffinity=0-2 fw_devlink.strict=1 pcie_ports=compat cgroup.memory=nokmem,nosocket ufshcd_core.uic_cmd_timeout=3000
+options    root=PARTUUID=$(id system) rootfstype=erofs rootwait ro init=/usr/lib/novax/init quiet loglevel=3 systemd.show_status=0 console=tty0 vt.global_cursor_default=0 systemd.gpt_auto=0 allow_mismatched_32bit_el0 irqaffinity=0-2 fw_devlink.strict=1 pcie_ports=compat cgroup.memory=nokmem,nosocket ufshcd_core.uic_cmd_timeout=3000
 EOF
 
 # The system is compressed already, so a higher level only takes longer.

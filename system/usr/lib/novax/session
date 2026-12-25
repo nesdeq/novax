@@ -11,9 +11,16 @@ systemctl --user stop 'app-steam-app*.scope'
 
 # .steam is copied last, so it marks a complete copy
 if [[ ! -e $HOME/.steam ]]; then
-	echo "Installing Steam." >/dev/tty1
+	used() { df --block-size=1 --output=used "$HOME" | tail -n 1; }
 	mkdir -p "$HOME/.local/share"
-	cp -dR --preserve=mode,timestamps "$seed/.local/share/Steam" "$HOME/.local/share"
+	size=$(du --bytes --summarize "$seed" | cut -f 1)
+	before=$(used)
+	cp -dR --preserve=mode,timestamps "$seed/.local/share/Steam" "$HOME/.local/share" &
+	while kill -0 $! 2>/dev/null; do
+		echo $((100 * ($(used) - before) / size))
+		sleep 0.2
+	done | /usr/lib/novax/progress "Installing Steam"
+	wait $!
 	cp -dR "$seed/.steam" "$HOME"
 fi
 
@@ -37,7 +44,7 @@ export STEAM_GAMESCOPE_COLOR_MANAGED=1
 export STEAM_GAMESCOPE_VIRTUAL_WHITE=1
 export STEAM_ENABLE_VOLUME_HANDLER=1
 export STEAM_DISABLE_AUDIO_DEVICE_SWITCHING=1
-export STEAM_ALLOW_DRIVE_UNMOUNT=1
+export STEAM_ALLOW_DRIVE_ADOPT=1 STEAM_ALLOW_DRIVE_UNMOUNT=1
 export STEAMOS_STEAM_REBOOT_SENTINEL=$XDG_RUNTIME_DIR/steam-reboot
 export STEAMOS_STEAM_SHUTDOWN_SENTINEL=$XDG_RUNTIME_DIR/steam-shutdown
 export SRT_LOG_TO_JOURNAL=1

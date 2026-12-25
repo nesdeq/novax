@@ -1,0 +1,39 @@
+#!/bin/bash
+# progress TEXT: shows TEXT and a bar on the screen until standard input ends. A number read there is the finished percentage.
+set -euo pipefail
+exec >/dev/tty1
+
+text=$1
+read -r rows columns < <(stty -F /dev/tty1 size)
+width=$((columns / 2))
+block=$((width / 8))
+percent=
+tick=0
+
+center() { # ROW LENGTH
+	printf '\e[%d;%dH' "$1" $(((columns - $2) / 2 + 1))
+}
+cells() { # COUNT CHARACTER
+	local cells
+	printf -v cells '%*s' "$1" ''
+	printf %s "${cells// /$2}"
+}
+
+printf '\e[2J'
+center $((rows / 2 - 1)) ${#text}
+printf %s "$text"
+while read -rt 0.1 number || (($? > 128)); do
+	((${number:-0} <= ${percent:-0})) || percent=$((number < 100 ? number : 100))
+	if [[ $percent ]]; then
+		start=0 length=$((width * percent / 100))
+	else # Back and forth as long as nobody knows how much is left
+		way=$((width - block))
+		start=$((tick++ % (2 * way))) length=$block
+		((start < way)) || start=$((2 * way - start))
+	fi
+	center $((rows / 2 + 1)) "$width"
+	cells "$start" ░
+	cells "$length" █
+	cells $((width - start - length)) ░
+done
+printf '\e[2J\e[H'
