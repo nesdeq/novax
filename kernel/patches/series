@@ -147,7 +147,13 @@ novax/aw88166-add-a-device-tree-match-table.patch  # Loads the driver of the spe
 novax/rsinput-rumble-through-the-pmic-haptics.patch  # Connects the gamepad with the vibration motor
 novax/0530-ASoC-qdsp6-release-AudioReach-graphs-across-system-suspend.patch  # An open sound stream kept the audio DSP awake during sleep
 novax/0085-ASoC-qcom-sc8280xp-restart-SoundWire-streams-across-system-suspend.patch  # Headphones sounded thin after sleep
-novax/rpnova-describe-the-remaining-hardware.patch  # Vibration motor, back buttons and full DisplayPort speed
+novax/rpnova-describe-the-remaining-hardware.patch  # Vibration motor, back buttons, full DisplayPort speed, and nothing the board does not have
+novax/phy-qcom-qmp-combo-attach-every-power-domain.patch  # A DisplayPort monitor failed while nothing used USB
+novax/driver-core-skip-sync-state-links-of-probed-consumers.patch  # The kernel asked itself for useless links and reported their refusal as errors
+novax/dwc3-qcom-check-for-l2-only-in-host-mode.patch  # False error at every USB suspend without a cable
+novax/soundwire-qcom-allow-unused-ports.patch  # False error about a port that the board does not use
+novax/qcom-battmgr-drop-the-power-reading.patch  # The battery reported 42 W at 1.5 W
+novax/asoc-qcom-build-only-the-audioreach-drivers.patch  # The sound card's option also built the drivers for older chips
 novax/rust-allow-btf-with-lto.patch  # LAVD needs BTF, Android games need Rust Binder, and LTO excluded the combination
 novax/arm64-name-the-unused-atomic-parameters.patch  # Compiler warnings in 0505
 novax/1130-drm-msm-dpu-keep-a-plane-on-its-sspp-while-it-fits.patch  # Moving a layer to other hardware could freeze the picture

@@ -21,14 +21,8 @@ make() {
         KCFLAGS="-O3 -mtune=cortex-x3" KRUSTFLAGS=-Copt-level=3 "$@"
 }
 
-# The kernel enables these drivers for every Qualcomm chip by default. Later lines win.
-awk '/^config /{print "# CONFIG_" $2 " is not set"}' \
-    "$build"/linux/drivers/{clk,interconnect,pinctrl}/qcom/Kconfig* >"$build/obj/allconfig"
-cat "$repo/kernel/config" >>"$build/obj/allconfig"
-make KCONFIG_ALLCONFIG=/var/tmp/kernel/obj/allconfig alldefconfig
-
-if grep '^CONFIG_' "$repo/kernel/config" | grep -vxFf "$build/obj/.config" ||
-    sed -n 's/^# \(CONFIG_[A-Z0-9_]*\) is not set$/^\1=/p' "$repo/kernel/config" | grep -f - "$build/obj/.config"; then
+make KCONFIG_ALLCONFIG=/novax/kernel/config allnoconfig
+if grep '^CONFIG_' "$repo/kernel/config" | grep -vxFf "$build/obj/.config"; then
     echo "the kernel did not accept the options above" >&2
     exit 1
 fi

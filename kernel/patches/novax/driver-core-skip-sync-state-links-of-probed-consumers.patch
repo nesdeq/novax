@@ -1,0 +1,26 @@
+Subject: [PATCH] driver core: skip sync state links of probed consumers
+
+fw_devlink creates SYNC_STATE_ONLY links from the parent of a consumer
+that has no device yet. If that parent has probed, device_link_add()
+always refuses the link, because it would have no effect, and the caller
+reports an error. Return the same value without asking for the link.
+---
+diff --git a/drivers/base/core.c b/drivers/base/core.c
+index cbe0519..ad35041 100644
+--- a/drivers/base/core.c
++++ b/drivers/base/core.c
+@@ -2240,6 +2240,14 @@ static int fw_devlink_create_devlink(struct device *con,
+ 			goto out;
+ 		}
+ 
++		/* device_link_add() refuses a SYNC_STATE_ONLY link once the consumer has probed */
++		if (device_link_flag_is_sync_state_only(flags) &&
++		    con->links.status != DL_DEV_NO_DRIVER &&
++		    con->links.status != DL_DEV_PROBING) {
++			ret = -EINVAL;
++			goto out;
++		}
++
+ 		if (con != sup_dev && !device_link_add(con, sup_dev, flags)) {
+ 			dev_err(con, "Failed to create device link (0x%x) with supplier %s for %pfwf\n",
+ 				flags, dev_name(sup_dev), link->consumer);

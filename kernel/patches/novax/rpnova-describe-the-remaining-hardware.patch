@@ -4,9 +4,13 @@ Add the vibration motor, the two back buttons and DisplayPort HBR3, let
 the codec rails idle in low power mode during suspend, and dither the
 8 bit panel. The motor values and the button GPIOs match the vendor's
 device tree for this board.
+
+Remove the two PM8010 regulators, which this board does not have, and
+leave the compute DSP off. Give the USB and DisplayPort PHY the power
+domain that its aux clock is in.
 ---
 diff --git a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
-index d1e9ea435..b5204c3ad 100644
+index d1e9ea4..24f4747 100644
 --- a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
 +++ b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
 @@ -5,6 +5,7 @@
@@ -17,10 +21,16 @@ index d1e9ea435..b5204c3ad 100644
  #include "qcs8550-retroidpocket-common.dtsi"
  
  / {
-@@ -58,12 +59,31 @@ vdd_ts_1v8: vdd-ts-1v8-regulator {
+@@ -58,12 +59,37 @@
  	};
  };
  
++/* The board has no PM8010, which would supply cameras */
++&apps_rsc {
++	/delete-node/ regulators-6;
++	/delete-node/ regulators-7;
++};
++
 +&{/gpio-keys} {
 +	pinctrl-0 = <&volume_up_n>, <&paddle_keys_default>;
 +
@@ -49,7 +59,7 @@ index d1e9ea435..b5204c3ad 100644
  };
  
  &i2c0 {
-@@ -239,6 +259,11 @@ touchscreen@38 {
+@@ -239,6 +265,11 @@
  	};
  };
  
@@ -61,7 +71,7 @@ index d1e9ea435..b5204c3ad 100644
  &mdss_dsi0 {
  	vdda-supply = <&vreg_l3e_1p2>;
  	status = "okay";
-@@ -260,6 +285,7 @@ panel@0 {
+@@ -260,6 +291,7 @@
  		reset-gpios = <&tlmm 133 GPIO_ACTIVE_LOW>;
  
  		rotation = <0>;
@@ -69,7 +79,7 @@ index d1e9ea435..b5204c3ad 100644
  
  		port {
  			panel0_in: endpoint {
-@@ -279,6 +305,30 @@ &mdss_dsi0_phy {
+@@ -279,12 +311,41 @@
  	status = "okay";
  };
  
@@ -100,7 +110,18 @@ index d1e9ea435..b5204c3ad 100644
  &remoteproc_adsp {
  	firmware-name = "qcom/sm8550/retroidpocket/rpnova/adsp.mbn",
  			"qcom/sm8550/retroidpocket/rpnova/adsp_dtb.mbn";
-@@ -293,3 +343,27 @@ &spk_amp_r {
+ 	status = "okay";
+ };
+ 
++/* Nothing uses the compute DSP */
++&remoteproc_cdsp {
++	status = "disabled";
++};
++
+ &spk_amp_l {
+ 	firmware-name = "qcom/sm8550/retroidpocket/rpnova/aw883xx_acf.bin";
+ };
+@@ -293,3 +354,32 @@
  	firmware-name = "qcom/sm8550/retroidpocket/rpnova/aw883xx_acf.bin";
  };
  
@@ -111,6 +132,11 @@ index d1e9ea435..b5204c3ad 100644
 +		drive-strength = <2>;
 +		bias-pull-up;
 +	};
++};
++
++/* The aux clock is in the USB controller's domain, which is off while nothing uses USB */
++&usb_dp_qmpphy {
++	power-domains = <&gcc USB3_PHY_GDSC>, <&gcc USB30_PRIM_GDSC>;
 +};
 +
 +/* The codec holds these rails through suspend */

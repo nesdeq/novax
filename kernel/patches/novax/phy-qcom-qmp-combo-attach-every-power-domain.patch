@@ -1,0 +1,44 @@
+Subject: [PATCH] phy: qcom: qmp-combo: attach every power domain
+
+On SM8550 the PHY's aux clock is in the power domain of the USB
+controller. While that is suspended, the clock does not start and
+DisplayPort fails:
+
+  gcc_usb3_prim_phy_aux_clk status stuck at 'off'
+  phy phy-88e8000.phy.4: phy init failed --> -16
+
+Let the device tree name both domains. The driver core attaches a device
+to its domain only if there is exactly one.
+---
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+index 7942311..aa7af11 100644
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-combo.c
+@@ -16,6 +16,7 @@
+ #include <linux/of_graph.h>
+ #include <linux/phy/phy.h>
+ #include <linux/platform_device.h>
++#include <linux/pm_domain.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/reset.h>
+ #include <linux/slab.h>
+@@ -5507,6 +5508,7 @@ static int qmp_combo_probe(struct platform_device *pdev)
+ 	struct device *dev = &pdev->dev;
+ 	struct device_node *dp_np, *usb_np;
+ 	struct phy_provider *phy_provider;
++	struct dev_pm_domain_list *pd_list;
+ 	int ret;
+ 
+ 	qmp = devm_kzalloc_obj(dev, *qmp);
+@@ -5522,6 +5524,11 @@ static int qmp_combo_probe(struct platform_device *pdev)
+ 	if (!qmp->cfg)
+ 		return -EINVAL;
+ 
++	/* The driver core has already attached a single domain, which gives -EEXIST */
++	ret = devm_pm_domain_attach_list(dev, NULL, &pd_list);
++	if (ret < 0 && ret != -EEXIST)
++		return ret;
++
+ 	mutex_init(&qmp->phy_mutex);
+ 
+ 	ret = qmp_combo_reset_init(qmp);

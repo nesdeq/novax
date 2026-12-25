@@ -1,0 +1,25 @@
+Subject: [PATCH] ASoC: qcom: build only the AudioReach drivers
+
+SND_SOC_QDSP6 also selects the drivers for the DSP firmware of older
+chips. The audio DSP of SM8550 speaks AudioReach, whose drivers do not
+use them.
+---
+diff --git a/sound/soc/qcom/Kconfig b/sound/soc/qcom/Kconfig
+index f6d8109..c48dcc1 100644
+--- a/sound/soc/qcom/Kconfig
++++ b/sound/soc/qcom/Kconfig
+@@ -150,14 +150,6 @@ config SND_SOC_QDSP6
+ 	depends on QCOM_APR
+ 	depends on COMMON_CLK
+ 	select SND_SOC_QDSP6_COMMON
+-	select SND_SOC_QDSP6_CORE
+-	select SND_SOC_QDSP6_AFE
+-	select SND_SOC_QDSP6_AFE_DAI
+-	select SND_SOC_QDSP6_AFE_CLOCKS
+-	select SND_SOC_QDSP6_ADM
+-	select SND_SOC_QDSP6_ROUTING
+-	select SND_SOC_QDSP6_ASM
+-	select SND_SOC_QDSP6_ASM_DAI
+ 	select SND_SOC_TOPOLOGY
+ 	select SND_SOC_QDSP6_APM
+ 	select SND_SOC_QDSP6_PRM

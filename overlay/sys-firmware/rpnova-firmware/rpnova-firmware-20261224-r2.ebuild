@@ -23,9 +23,6 @@ FILES=(
 	"${ARMADA/@/system_files/usr/lib/firmware/qcom/sm8550/retroidpocket/rpnova/adsp_dtb.mbn}" qcom/sm8550/retroidpocket/rpnova/adsp_dtb.mbn
 	# Sensor settings from the vendor's system, valid only with this DSP firmware
 	"${ARMADA/@/packages/armada-ssc/data/retroid-pocket-nova.tar.gz}" qcom/sm8550/retroidpocket/rpnova/sensors.tar.gz
-	# Compute DSP
-	"${ROCKNIX/@/qcom/sm8550/ayn/cdsp.mbn}" qcom/sm8550/retroidpocket/cdsp.mbn
-	"${ROCKNIX/@/qcom/sm8550/ayn/cdsp_dtb.mbn}" qcom/sm8550/retroidpocket/cdsp_dtb.mbn
 	# Speaker amplifiers
 	"${VENDOR/@/aw883xx_acf.bin}" qcom/sm8550/retroidpocket/rpnova/aw883xx_acf.bin
 	# Wi-Fi: firmware and board data belong together
