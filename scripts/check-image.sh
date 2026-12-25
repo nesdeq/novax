@@ -96,7 +96,8 @@ for program in sudo pkexec newuidmap newgidmap; do
 done
 [[ $(getcap "$system/usr/bin/gamescope") == *cap_sys_nice* ]] || fail "gamescope may not raise its priority"
 
-awk -F: '$2 !~ /^(\*|!\*?)$/ { print $1 }' "$system/etc/shadow" | grep . && fail "accounts with a password"
+[[ $(awk -F: '$2 !~ /^(\*|!\*?)$/ { print $1 }' "$system/etc/shadow") == deck ]] || fail "another account than deck has a password, or deck has none"
+grep --quiet '"DevModeEnabled"[[:space:]]*"1"' "$system$steam/config/config.vdf" || fail "Steam's developer mode is off"
 [[ ! -s $system/etc/machine-id ]] || fail "machine ID"
 keys=$(find "$system" -name 'ssh_host_*_key' -o -name authorized_keys -o -name loginusers.vdf)
 [[ ! $keys ]] || fail "keys or logins: $keys"
@@ -135,17 +136,16 @@ login() { # USER PASSWORD COMMAND...
         ssh -o LogLevel=ERROR -o NumberOfPasswordPrompts=1 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
         "$1@localhost" "${@:3}" </dev/null 2>/dev/null
 }
-! steam_sets --has-password || fail "Steam sees a password before there is one"
+[[ $(login deck deck 'echo deck | sudo --stdin id --user') == 0 ]] || fail "deck cannot use sudo over SSH"
+! login deck deck sudo --non-interactive true || fail "sudo asks for no password"
 ! login deck '' true || fail "deck can log in without a password"
-steam_sets <<<first || fail "Steam cannot set the first password"
+! login root deck true || fail "root can log in over SSH"
 steam_sets --has-password || fail "Steam does not see the password"
 ! steam_sets --current-password <<<$'wrong\nsecond' || fail "a password can be changed without knowing it"
 ! steam_sets <<<second || fail "a password can be replaced without the current one"
-steam_sets --current-password <<<$'first\nsecond' || fail "Steam cannot change the password"
-! login deck first true || fail "the old password still works"
-[[ $(login deck second 'echo second | sudo --stdin id --user') == 0 ]] || fail "deck cannot use sudo over SSH"
-! login deck second sudo --non-interactive true || fail "sudo asks for no password"
-! login root second true || fail "root can log in over SSH"
+steam_sets --current-password <<<$'deck\nsecond' || fail "Steam cannot change the password"
+! login deck deck true || fail "the old password still works"
+login deck second true || fail "the new password does not work"
 
 echo "Gamepad"
 names=$(awk '/^ *evdev:/ { wanted = 1 } wanted && sub(/^ *name: /, "") { print; wanted = 0 }' \

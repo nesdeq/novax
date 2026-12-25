@@ -68,4 +68,15 @@ done <"$steam/package/$manifest.installed"
 
 rm -rf "$steam"/{logs,appcache/httpcache,appcache/cefdata,config/htmlcache,package/steam_client_metrics.bin} \
     "$home"/{.cache,.steam/{registry.vdf,steam.pid,steam.token}}
+# Steam changes the password only in developer mode.
+mkdir -p "$steam/config"
+cat >"$steam/config/config.vdf" <<'EOF'
+"InstallConfigStore"
+{
+	"developer"
+	{
+		"DevModeEnabled"		"1"
+	}
+}
+EOF
 find "$home" \( -type s -o -type p \) -delete

@@ -70,7 +70,7 @@ options    root=PARTUUID=<uuid> rootfstype=erofs rootwait ro init=/usr/lib/novax
 
 The image contains partitions 1 and 2. The first start creates 3 and 4 and fills the card. Writing a new image to the card keeps the data partition.
 
-Steam runs as the user `deck`, who has no password until one is set in Steam. SSH runs from the start, but without a password or a key nobody can log in. `sudo` asks for the password, and root cannot log in.
+Steam runs as the user `deck` with the default password `deck`, which works for SSH and `sudo` from the first start. root cannot log in. Steam's developer mode is on by default, because Steam changes the password there.
 
 Steam calls programs named `steamos-*` for what a SteamOS device does outside of Steam, such as setting the password, formatting a USB drive or a factory reset. `system/usr/bin` holds this system's versions. A factory reset gives the data partition another label, and the next start formats it.
 
@@ -207,8 +207,8 @@ Assemble, compress and check the image.
 - [ ] The system partition mounts, and its services start in a container without failures that are not caused by missing Nova hardware
 - [ ] Boot entry, kernel, device tree and partition IDs match
 - [ ] The first start creates system B and a data partition that fills a larger disk, and a reflash keeps the data
-- [ ] The image contains no default password, keys, credentials or build-machine details
-- [ ] Nobody can log in before Steam has set a password. After that, `deck` can log in over SSH and use `sudo` with it, and root cannot log in
+- [ ] The image contains no keys, Steam logins or build-machine details
+- [ ] `deck` can log in over SSH and use `sudo` with the default password, Steam can change it, and root cannot log in
 - [ ] The device tree names every input device that InputPlumber waits for
 
 ### 6. First boot on the Nova

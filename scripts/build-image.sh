@@ -53,6 +53,8 @@ PRETTY_NAME="novax $version"
 EOF
 
 "$enter" env SOURCE_DATE_EPOCH="$time" systemd-sysusers --root="$target"
+# The salt is fixed, so that the same commit always gives the same image.
+"$enter" env SOURCE_DATE_EPOCH="$time" usermod --root "$target" --password "$("$enter" openssl passwd -6 -salt novax deck)" deck
 mkdir -p usr/lib/locale
 "$enter" localedef --prefix="$target" --inputfile=en_US --charmap=UTF-8 en_US.UTF-8
 "$enter" env ROOT="$target" env-update
