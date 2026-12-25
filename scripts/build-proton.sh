@@ -26,8 +26,7 @@ declare -A parts=(
 
 time=$(git -c safe.directory="$repo" -C "$repo" log -1 --format=%ct -- proton scripts/build-proton.sh)
 
-mkdir -p "$work/dl" "$src"
-"$repo/scripts/fetch.sh" "$work/dl" <"$repo/sources.lock"
+mkdir -p "$src"
 podman image exists "$image" || podman pull --quiet "$image"
 
 fetch_tree() { # DIR URL COMMIT [FILE...]: without history, but with the submodules it pins, or only the FILEs
@@ -66,12 +65,12 @@ for patches in "$repo"/proton/patches/*; do
     done
 done
 mkdir -p contrib
-cp "$work"/dl/{wine-gecko,wine-mono,xalia}-* contrib
+grep -E '/(wine-gecko|wine-mono|xalia)-' "$repo/sources.lock" | "$repo/scripts/fetch.sh" "$work/dl" | xargs cp --target-directory=contrib
 
 # Armada's game fixes come without a license, so they are fetched instead of kept in this repository
 fetch_tree "$work/proton/armada" https://github.com/armada-os/armada.git "$armada" /packages/armada-proton/game-fixes/
 
-rm -rf "$build"
+rm -rf "$build" "$work/proton/novax-proton"
 mkdir -p "$build" "$work/proton/cargo"
 fex=$(git -C FEX rev-parse HEAD)
 cat >"$build/Makefile" <<EOF
@@ -99,3 +98,4 @@ for file in files/bin-arm64/{wine,wineserver} files/share/{fex-emu/Config.json,d
     [[ -s $tool/$file ]] || { echo "$file is missing" >&2; exit 1; }
 done
 python3 -B "$fixes/prereqs.py" --check-wine-gameinput "$tool/files/lib/wine/aarch64-windows/gameinput.dll"
+mv "$tool" "$work/proton/novax-proton"

@@ -1,11 +1,11 @@
 #!/bin/bash
-# fetch.sh DIR <LIST: downloads what is missing of a list of "sha256  url" lines and checks every file.
+# fetch.sh DIR <LIST: downloads what is missing or outdated of a list of "sha256  url" lines and prints the path of every file.
 set -euo pipefail
 
 cd "$1"
 while read -r sum url; do
     file=${url##*/}
-    if [[ ! -e $file ]]; then
+    if ! sha256sum --check --status <<<"$sum  $file" 2>/dev/null; then
         size=0
         until curl --fail --silent --show-error --location --continue-at - --output "$file.part" "$url"; do
             last=$size
@@ -17,6 +17,7 @@ while read -r sum url; do
             fi
         done
         mv "$file.part" "$file"
+        sha256sum --check --quiet <<<"$sum  $file"
     fi
-    echo "$sum  $file" | sha256sum --check --quiet
+    echo "$PWD/$file"
 done

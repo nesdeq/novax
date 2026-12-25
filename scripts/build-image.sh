@@ -18,9 +18,10 @@ id() { # The same version always gets the same IDs
     uuidgen --sha1 --namespace @url --name "novax/$version/$1"
 }
 
-# Development files, documentation, translations, Python, which only build tools use, and most widths and weights of Noto
+# Development files, documentation, translations, Python, which only build tools use, podman's remote client, and most widths and weights of Noto
 mask=(
-    /usr/include '*.a' '*.la' '/usr/*/pkgconfig' '/usr/*/cmake' /usr/share/aclocal /usr/share/vulkan/registry '/usr/bin/protoc*'
+    /usr/include '*.a' '*.la' '/usr/*/pkgconfig' '/usr/*/cmake' /usr/share/aclocal /usr/share/vulkan/registry
+    '/usr/bin/protoc*' '/usr/lib64/libprotoc.so*' /usr/share/wayland-protocols /usr/bin/podman-remote
     /usr/share/i18n /usr/share/locale
     /usr/share/doc /usr/share/gtk-doc /usr/share/info /usr/share/man
     /usr/share/bash-completion /usr/share/fish /usr/share/zsh
@@ -40,7 +41,7 @@ rm -f usr/lib/modules/*/{build,source}
 rsync -rlp --exclude=.DS_Store "$repo/system/" .
 mkdir -p usr/share/novax usr/share/steam/compatibilitytools.d
 cp -R --preserve=mode,links "$work/steam" usr/share/novax/steam
-cp -R --preserve=mode,links "$work/proton/build/dist" usr/share/steam/compatibilitytools.d/novax-proton
+cp -R --preserve=mode,links "$work/proton/novax-proton" usr/share/steam/compatibilitytools.d
 cat >usr/lib/os-release <<EOF
 NAME=novax
 ID=novax

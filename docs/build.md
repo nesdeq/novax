@@ -47,8 +47,8 @@ limactl copy "novax-builder:/srv/novax/novax-<version>.img.xz*" .
 |---|---|
 | Files of the running system | Edit `system/`, run `build-image.sh` |
 | Installed packages | Edit `portage/sets`, run `build-packages.sh` |
-| Compiler flags of a package | Delete its files in `/srv/novax/root/var/cache/binpkgs`, run `build-packages.sh` |
+| Patches in `portage/patches`, files in `overlay/`, compiler flags | Delete the package's files in `/srv/novax/root/var/cache/binpkgs`, run `build-packages.sh` |
 | Kernel options or patches | Edit `kernel/config` or `kernel/patches/series`, run `build-kernel.sh` |
-| Pinned downloads | Edit `sources.lock`: checksum, two spaces, address |
+| Pinned downloads | Edit `sources.lock` (checksum, two spaces, address) and run the script that uses the file: `build-kernel.sh` (Linux), `build-steam.sh` (Steam's runtime), `build-proton.sh` (Gecko, Mono, Xalia). For stage3 and the package tree, restart the VM, delete `/srv/novax/root` and run every script |
 
 Every change ends with `build-image.sh` and `check-image.sh`.

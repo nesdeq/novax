@@ -15,7 +15,7 @@ provision:
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
     apt-get install -y --no-install-recommends \
-      arch-install-scripts ca-certificates crun curl dosfstools e2fsprogs erofs-utils gdisk git gnupg \
+      arch-install-scripts ca-certificates crun curl dosfstools e2fsprogs git gnupg \
       libatomic1 libgtk2.0-0t64 mtools podman python3 rsync systemd-container unzip xvfb xz-utils
     # Debian 13's own kernel cannot mount the image's overlay, which lies on case-insensitive ext4.
     apt-get install -y --no-install-recommends --target-release trixie-backports linux-image-cloud-arm64

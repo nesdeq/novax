@@ -12,11 +12,12 @@ if [[ -e $root/etc/gentoo-release ]]; then
 fi
 
 mkdir -p "$work/dl" "$root"
-"$repo/scripts/fetch.sh" "$work/dl" <"$repo/sources.lock"
+stage3=$(grep /stage3- "$repo/sources.lock" | "$repo/scripts/fetch.sh" "$work/dl")
+packages=$(grep /gentoo- "$repo/sources.lock" | "$repo/scripts/fetch.sh" "$work/dl")
 
-tar -xpf "$work"/dl/stage3-*.tar.xz -C "$root" --xattrs-include='*.*' --numeric-owner
+tar -xpf "$stage3" -C "$root" --xattrs-include='*.*' --numeric-owner
 install -d "$root/var/db/repos/gentoo" "$root/novax"
-tar -xf "$work"/dl/gentoo-*.tar.xz -C "$root/var/db/repos/gentoo" --strip-components=1
+tar -xf "$packages" -C "$root/var/db/repos/gentoo" --strip-components=1
 rm -rf "$root/etc/portage"
 ln -s /novax/portage "$root/etc/portage"
 # arch-chroot passes the host's DNS settings on only if this file exists.

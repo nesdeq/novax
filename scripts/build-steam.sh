@@ -7,28 +7,28 @@ work=${NOVAX_WORK:-/srv/novax}
 manifest=steam_client_linux_arm64_stable_linuxarm64
 first=bins_linuxarm64_linuxarm64
 feed=$work/dl/steam
-home=$work/steam
+home=$work/steam.new
 steam=$home/.local/share/Steam
 
 mkdir -p "$feed"
 cp "$repo/steam/$manifest" "$feed"
 # The updater takes the compressed archive (zipvz) where there is one. The first package is also unpacked here.
-awk -F'"' -v first="$first" '
+packages=$(awk -F'"' -v first="$first" '
     /^\t"/ { package = $2 }
     $2 == "file" || $2 == "zipvz" { url = "https://client-update.steamstatic.com/" $4 }
     $2 == "sha2" { plain = $4 "  " url }
     $2 == "sha2vz" { print $4 "  " url; if (package != first) plain = "" }
-    /^\t}/ { if (plain) print plain; plain = "" }' "$feed/$manifest" | "$repo/scripts/fetch.sh" "$feed"
+    /^\t}/ { if (plain) print plain; plain = "" }' "$feed/$manifest" | "$repo/scripts/fetch.sh" "$feed")
 
-rm -rf "$home"
+rm -rf "$home" "$work/steam"
 mkdir -p "$steam"/{package,lib/aarch64-linux-gnu} "$home/.steam"
 # A few links have backslashes in their paths, which only the updater can handle.
-unzip -q "$feed/$first".zip.[!v]* -x '*\\*' -d "$steam"
+unzip -q "$(grep "/$first\.zip\.[^v]" <<<"$packages")" -x '*\\*' -d "$steam"
 chmod 755 "$steam/steamrtarm64/steam"
 # The ARM client runs outside its runtime, but needs these libraries from it. Copies, because an update replaces the runtime.
 runtime=$(mktemp -d)
 trap 'rm -rf "$runtime"' EXIT
-tar -xf "$work/dl/steam-runtime-steamrt-arm64.tar.xz" -C "$runtime"
+tar -xf "$(grep /steam-runtime- "$repo/sources.lock" | "$repo/scripts/fetch.sh" "$work/dl")" -C "$runtime"
 for library in libFLAC.so.8 libSDL2-2.0.so.0 libasyncns.so.0 libatk-1.0.so.0 libatk-bridge-2.0.so.0 libatspi.so.0 \
     libavahi-client.so.3 libavahi-common.so.3 libbrotlicommon.so.1 libbrotlidec.so.1 libcups.so.2 libgdk-x11-2.0.so.0 \
     libgdk_pixbuf-2.0.so.0 libgssapi_krb5.so.2 libgtk-x11-2.0.so.0 libibus-1.0.so.5 libk5crypto.so.3 libkrb5.so.3 \
@@ -113,3 +113,4 @@ cat >"$steam/config/config.vdf" <<'EOF'
 }
 EOF
 find "$home" \( -type s -o -type p \) -delete
+mv "$home" "$work/steam"

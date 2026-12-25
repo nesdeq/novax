@@ -6,9 +6,10 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 work=${NOVAX_WORK:-/srv/novax}
 build=$work/root/var/tmp/kernel
 
+source=$(grep /linux- "$repo/sources.lock" | "$repo/scripts/fetch.sh" "$work/dl")
 rm -rf "$build"
 mkdir -p "$build"/{linux,obj,out}
-tar -xf "$work"/dl/linux-*.tar.xz -C "$build/linux" --strip-components=1
+tar -xf "$source" -C "$build/linux" --strip-components=1
 grep -o '^[^# ]*\.patch' "$repo/kernel/patches/series" | while read -r patch; do
     git -C "$build/linux" apply "$repo/kernel/patches/$patch"
 done
@@ -18,7 +19,7 @@ make() {
         KBUILD_BUILD_USER=novax KBUILD_BUILD_HOST=novax KBUILD_BUILD_VERSION=1 \
         KBUILD_BUILD_TIMESTAMP="$(date -ud "@$(stat -c %Y "$build/linux/Makefile")")" \
         make -C /var/tmp/kernel/linux O=/var/tmp/kernel/obj ARCH=arm64 LLVM=1 \
-        KCFLAGS="-O3 -mtune=cortex-x3" KRUSTFLAGS=-Copt-level=3 "$@"
+        KCFLAGS="-O3 -mtune=cortex-x3" KRUSTFLAGS=-Copt-level=3 LD="ld.lld --lto-O3" "$@"
 }
 
 make KCONFIG_ALLCONFIG=/novax/kernel/config allnoconfig
