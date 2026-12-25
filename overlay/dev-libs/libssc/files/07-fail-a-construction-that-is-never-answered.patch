@@ -1,0 +1,515 @@
+Subject: [PATCH] sensor: Fail a construction that is never answered
+
+Creating a sensor sends three requests and waits for a report after each. If
+the DSP does not answer one of them, or the attribute request cannot be sent,
+the construction never ends and a *_new_sync() caller hangs for good. Give
+each request the time limit and the single completion that opening a sensor
+already has.
+---
+diff --git a/src/libssc-sensor.c b/src/libssc-sensor.c
+--- a/src/libssc-sensor.c
++++ b/src/libssc-sensor.c
+@@ -24,7 +24,7 @@
+ 
+ #define MAX_RETRIES 100
+ /* Matches the QMI request timeout in libssc-client.c */
+-#define OPEN_TIMEOUT_S 10
++#define REQUEST_TIMEOUT_S 10
+ 
+ enum {
+ 	PROP_NAME = 1,
+@@ -63,8 +63,8 @@
+ 	gboolean attr_populated;
+ 	gboolean service_available;
+ 	guint service_retries;
+-	ReportReceivedContext *open_ctx;
+-	GSource *open_timeout;
++	ReportReceivedContext *request;
++	GSource *request_timeout;
+ } SSCSensorPrivate;
+ 
+ static void async_initable_iface_init (GAsyncInitableIface *iface);
+@@ -74,13 +74,13 @@
+ 			 G_IMPLEMENT_INTERFACE (G_TYPE_ASYNC_INITABLE, async_initable_iface_init))
+ 
+ static void
+-wait_for_sensor_service (SSCSensor *self, GTask *task);
+-
+-static void
+-discover (SSCSensor *self, GTask *task);
+-
+-static void
+-attribute (SSCSensor *self, GTask *task);
++wait_for_sensor_service (SSCSensor *self);
++
++static void
++discover (SSCSensor *self);
++
++static void
++attribute (SSCSensor *self);
+ 
+ static void
+ report_received (SSCClient *self, guint32 msg_id, guint64 uid_high, guint64 uid_low, GArray *buf, gpointer user_data);
+@@ -159,71 +159,104 @@
+ 
+ /*****************************************************************************/
+ 
+-static gboolean
+-sensor_open_finish (SSCSensor *self, GAsyncResult *result, GError **error)
+-{
+-	return g_task_propagate_boolean (G_TASK (result), error);
+-}
+-
+-/* Finish a pending open exactly once, whichever of its events comes first */
+-static void
+-open_complete (SSCSensor *self, GError *error)
++/* Finish the pending request exactly once, whichever of its events comes first */
++static void
++request_complete (SSCSensor *self, gboolean success, GError *error)
+ {
+ 	SSCSensorPrivate *priv = ssc_sensor_get_instance_private (self);
+-	ReportReceivedContext *ctx = priv->open_ctx;
+-
+-	if (!ctx) {
+-		g_clear_error (&error);
+-		return;
+-	}
+-
+-	priv->open_ctx = NULL;
+-	if (priv->open_timeout) {
+-		g_source_destroy (priv->open_timeout);
+-		g_clear_pointer (&priv->open_timeout, g_source_unref);
+-	}
+-	if (priv->report_id) {
+-		g_signal_handler_disconnect (priv->client, priv->report_id);
+-		priv->report_id = 0;
+-	}
++	ReportReceivedContext *ctx = priv->request;
++
++	priv->request = NULL;
++	g_source_destroy (priv->request_timeout);
++	g_clear_pointer (&priv->request_timeout, g_source_unref);
++	g_signal_handler_disconnect (priv->client, priv->report_id);
++	priv->report_id = 0;
+ 
+ 	if (error)
+ 		g_task_return_error (ctx->task, error);
+ 	else
+-		g_task_return_boolean (ctx->task, TRUE);
+-	g_clear_object (&ctx->task);
++		g_task_return_boolean (ctx->task, success);
++	g_object_unref (ctx->task);
+ 	g_slice_free (ReportReceivedContext, ctx);
+ }
+ 
+ static gboolean
+-open_timeout (gpointer user_data)
++request_timeout (gpointer user_data)
+ {
+ 	SSCSensor *self = SSC_SENSOR (g_task_get_source_object (G_TASK (user_data)));
+ 
+-	open_complete (self, g_error_new_literal (G_IO_ERROR, G_IO_ERROR_TIMED_OUT,
+-						  "Sensor did not confirm it was enabled"));
++	request_complete (self, FALSE, g_error_new_literal (G_IO_ERROR, G_IO_ERROR_TIMED_OUT,
++							    "Sensor did not answer"));
+ 	return G_SOURCE_REMOVE;
+ }
+ 
+ static void
+-sensor_open_ready (SSCClient *self, GAsyncResult *result, gpointer user_data)
++request_sent (SSCClient *self, GAsyncResult *result, gpointer user_data)
+ {
+ 	g_autoptr (GTask) task = G_TASK (user_data);
+ 	SSCSensor *sensor = SSC_SENSOR (g_task_get_source_object (task));
+ 	SSCSensorPrivate *priv = ssc_sensor_get_instance_private (sensor);
+ 	GError *error = NULL;
+ 
+-	if (!ssc_client_send_finish (self, result, &error)) {
+-		g_debug ("Sensor enable request failed: %s", error->message);
+-		/* A report or the timeout may have finished this open already */
+-		if (priv->open_ctx && priv->open_ctx->task == task)
+-			open_complete (sensor, error);
+-		else
+-			g_error_free (error);
++	if (ssc_client_send_finish (self, result, &error)) {
++		g_debug ("Sensor request sent successfully");
+ 		return;
+ 	}
+ 
+-	g_debug ("Sensor enable request sent successfully");
++	g_debug ("Sensor request failed: %s", error->message);
++	/* A report or the timeout may have finished this request already */
++	if (priv->request && priv->request->task == task)
++		request_complete (sensor, FALSE, error);
++	else
++		g_error_free (error);
++}
++
++/* Takes over the task. Reports answer the request, not the replies to its messages. */
++static void
++request_begin (SSCSensor *self, GTask *task)
++{
++	SSCSensorPrivate *priv = ssc_sensor_get_instance_private (self);
++
++	priv->request = g_slice_new (ReportReceivedContext);
++	priv->request->task = task;
++	priv->request->sensor = self;
++	priv->report_id = g_signal_connect (priv->client,
++			"report",
++			G_CALLBACK (report_received),
++			priv->request);
++}
++
++/* Send one message of the pending request, its answer has to come in time */
++static void
++request_send (SSCSensor *self, guint64 uid_high, guint64 uid_low, guint32 msg_id, GArray *buf)
++{
++	SSCSensorPrivate *priv = ssc_sensor_get_instance_private (self);
++	GTask *task = priv->request->task;
++
++	if (priv->request_timeout) {
++		g_source_destroy (priv->request_timeout);
++		g_source_unref (priv->request_timeout);
++	}
++	/* Runs in the task's context, like its other callbacks */
++	priv->request_timeout = g_timeout_source_new_seconds (REQUEST_TIMEOUT_S);
++	g_task_attach_source (task, priv->request_timeout, request_timeout);
++
++	ssc_client_send (priv->client,
++			 uid_high,
++			 uid_low,
++			 msg_id,
++			 buf,
++			 g_task_get_cancellable (task),
++			 (GAsyncReadyCallback)request_sent,
++			 g_object_ref (task));
++}
++
++/*****************************************************************************/
++
++static gboolean
++sensor_open_finish (SSCSensor *self, GAsyncResult *result, GError **error)
++{
++	return g_task_propagate_boolean (G_TASK (result), error);
+ }
+ 
+ static void
+@@ -233,7 +266,6 @@
+ 	GTask *task = NULL;
+ 	SscEnableConfigRequest msg;
+ 	g_autoptr (GArray) buf = NULL;
+-	ReportReceivedContext *ctx;
+ 	guint32 msg_id;
+ 	GError *error = NULL;
+ 
+@@ -248,7 +280,7 @@
+ 		return;
+ 	}
+ 
+-	if (priv->open_ctx) {
++	if (priv->request) {
+ 		g_task_return_new_error (task, G_IO_ERROR, G_IO_ERROR_PENDING,
+ 					 "Sensor is already being opened");
+ 		g_object_unref (task);
+@@ -287,28 +319,8 @@
+ 	} else
+ 		g_assert_not_reached ();
+ 
+-	ctx = g_slice_new (ReportReceivedContext);
+-	ctx->task = task;
+-	ctx->sensor = self;
+-	priv->open_ctx = ctx;
+-	/* Runs in the task's context, like its other callbacks */
+-	priv->open_timeout = g_timeout_source_new_seconds (OPEN_TIMEOUT_S);
+-	g_task_attach_source (task, priv->open_timeout, open_timeout);
+-
+-	/* Start listening for report signals */
+-	priv->report_id = g_signal_connect (priv->client,
+-			"report",
+-			G_CALLBACK (report_received),
+-			ctx);
+-
+-	ssc_client_send (priv->client,
+-			 priv->uid_high,
+-			 priv->uid_low,
+-			 msg_id,
+-			 buf,
+-			 g_task_get_cancellable (task),
+-			 (GAsyncReadyCallback)sensor_open_ready,
+-			 g_object_ref (task));
++	request_begin (self, task);
++	request_send (self, priv->uid_high, priv->uid_low, msg_id, buf);
+ }
+ 
+ gboolean
+@@ -348,14 +360,13 @@
+ 	SscConfigResponse *config_msg = NULL;
+ 	SSCSensorPrivate *priv = NULL;
+ 	ReportReceivedContext *ctx = user_data;
+-	gboolean attributes_populated = FALSE;
+ 	gboolean mount_matrix_attribute_populated = FALSE;
+ 	GError *error = NULL;
+ 
+ 	priv = ssc_sensor_get_instance_private (ctx->sensor);
+ 
+ 	/* An open only waits for its sensor to confirm it is enabled */
+-	if (ctx == priv->open_ctx && msg_id != SSC_MSG_RESPONSE_ENABLE_REPORT &&
++	if (priv->attr_populated && msg_id != SSC_MSG_RESPONSE_ENABLE_REPORT &&
+ 	    msg_id != SSC_MSG_REPORT_MEASUREMENT && msg_id != SSC_MSG_REPORT_MEASUREMENT_PROXIMITY)
+ 		return;
+ 
+@@ -376,7 +387,7 @@
+ 			ssc_suid_response__free_unpacked (suid_msg, NULL);
+ 			g_debug ("'registry' sensor available, discovering sensor now");
+ 
+-			discover(ctx->sensor, ctx->task);
++			discover (ctx->sensor);
+ 			return;
+ 		}
+ 
+@@ -386,21 +397,16 @@
+ 
+ 			/* Fail to discover when service is not available after 100s */
+ 			if (priv->service_retries >= MAX_RETRIES) {
+-				g_signal_handler_disconnect (self, priv->report_id);
+-				priv->report_id = 0;
+-
+ 				g_set_error (&error, ssc_sensor_error_quark(), SSC_SENSOR_ERROR_NO_SERVICE,
+ 					     "Sensor service unavailable");
+ 				g_warning ("'registry' sensor unavailable, is hexagonrpcd running?");
+-				g_task_return_error (ctx->task, error);
+-				g_clear_object (&ctx->task);
+-				g_slice_free (ReportReceivedContext, ctx);
++				request_complete (ctx->sensor, FALSE, error);
+ 				return;
+ 			}
+ 
+ 			g_usleep(1 * G_USEC_PER_SEC);
+ 			g_debug ("'registry' sensor unavailable, retrying... (%d/%d)", priv->service_retries, MAX_RETRIES);
+-			wait_for_sensor_service (ctx->sensor, ctx->task);
++			wait_for_sensor_service (ctx->sensor);
+ 			return;
+ 		}
+ 
+@@ -419,7 +425,7 @@
+ 			ssc_suid_response__free_unpacked (suid_msg, NULL);
+ 
+ 			/* Sensor discovered, populate attributes */
+-			attribute (ctx->sensor, ctx->task);
++			attribute (ctx->sensor);
+ 
+ 			return;
+ 		/* No sensor available for specified data type, complete task */
+@@ -427,12 +433,7 @@
+ 			g_debug ("No '%s' sensor available", priv->data_type);
+ 			ssc_suid_response__free_unpacked (suid_msg, NULL);
+ 
+-			g_signal_handler_disconnect (self, priv->report_id);
+-			priv->report_id = 0;
+-
+-			g_task_return_boolean (ctx->task, FALSE);
+-			g_clear_object (&ctx->task);
+-			g_slice_free (ReportReceivedContext, ctx);
++			request_complete (ctx->sensor, FALSE, NULL);
+ 
+ 			return;
+ 		}
+@@ -498,7 +499,7 @@
+ 		}
+ 
+ 
+-		attributes_populated = TRUE;
++		priv->attr_populated = TRUE;
+ 		g_debug ("Attributes populated for '%s' sensor (%" G_GUINT64_FORMAT " %" G_GUINT64_FORMAT ")", priv->data_type, priv->uid_high, priv->uid_low);
+ 		g_debug ("  name: %s", priv->name);
+ 		g_debug ("  vendor: %s", priv->vendor);
+@@ -515,13 +516,7 @@
+ 			g_debug ("  mount-matrix: undefined");
+ 
+ 		/* Sensor initialized, complete task and stop listening */
+-		if (ctx->task) {
+-			g_signal_handler_disconnect (self, priv->report_id);
+-			priv->report_id = 0;
+-			g_task_return_boolean (ctx->task, attributes_populated);
+-			g_clear_object (&ctx->task);
+-			g_slice_free (ReportReceivedContext, ctx);
+-		}
++		request_complete (ctx->sensor, TRUE, NULL);
+ 
+ 		ssc_attr_response__free_unpacked (attr_msg, NULL);
+ 		return;
+@@ -543,8 +538,8 @@
+ 		g_debug ("  sample-rate: %f Hz", config_msg->has_sample_rate ? config_msg->sample_rate : 0.0);
+ 
+ 		/* Configuration updated, complete task and stop listening */
+-		if (ctx == priv->open_ctx)
+-			open_complete (ctx->sensor, NULL);
++		if (priv->attr_populated)
++			request_complete (ctx->sensor, TRUE, NULL);
+ 
+ 		ssc_config_response__free_unpacked (config_msg, NULL);
+ 		return;
+@@ -557,28 +552,15 @@
+ 	} else if (uid_high == priv->uid_high && uid_low == priv->uid_low && (msg_id == SSC_MSG_REPORT_MEASUREMENT || msg_id == SSC_MSG_REPORT_MEASUREMENT_PROXIMITY)) {
+ 		g_debug ("Measurement received for '%s' sensor (%" G_GUINT64_FORMAT " %" G_GUINT64_FORMAT "), assuming enabled", priv->data_type, priv->uid_high, priv->uid_low);
+ 
+-		if (ctx == priv->open_ctx)
+-			open_complete (ctx->sensor, NULL);
++		if (priv->attr_populated)
++			request_complete (ctx->sensor, TRUE, NULL);
+ 	}
+ }
+ 
+ /*****************************************************************************/
+ 
+ static void
+-attribute_ready (SSCClient *self, GAsyncResult *result, gpointer user_data)
+-{
+-	g_autoptr (GError) error = NULL;
+-
+-	if (!ssc_client_send_finish (self, result, &error)) {
+-		g_warning ("Sensor attribute request failed: %s", error->message);
+-		return;
+-	}
+-
+-	g_debug ("Sensor attribute request sent successfully");
+-}
+-
+-static void
+-attribute (SSCSensor *self, GTask *task)
++attribute (SSCSensor *self)
+ {
+ 	g_autoptr (GArray) buf = NULL;
+ 	SscAttrRequest msg;
+@@ -595,36 +577,13 @@
+ 	ssc_attr_request__pack (&msg, (unsigned char*) buf->data);
+ 
+ 	/* Send attribute request */
+-	ssc_client_send (priv->client,
+-			 priv->uid_high,
+-			 priv->uid_low,
+-			 SSC_MSG_REQUEST_GET_ATTRIBUTES,
+-			 buf,
+-			 g_task_get_cancellable (task),
+-			 (GAsyncReadyCallback)attribute_ready,
+-			 NULL);
++	request_send (self, priv->uid_high, priv->uid_low, SSC_MSG_REQUEST_GET_ATTRIBUTES, buf);
+ }
+ 
+ /*****************************************************************************/
+ 
+ static void
+-discovery_ready (SSCClient *self, GAsyncResult *result, gpointer user_data)
+-{
+-	GError *error = NULL;
+-	GTask *task = G_TASK (user_data);
+-
+-	if (!ssc_client_send_finish (self, result, &error)) {
+-		g_task_return_error (task, error);
+-		g_clear_object (&task);
+-		return;
+-	}
+-
+-	/* Task completion will happen when sensor discovery is complete */
+-	g_debug ("Sensor discovery request sent");
+-}
+-
+-static void
+-discover (SSCSensor *self, GTask *task)
++discover (SSCSensor *self)
+ {
+ 	SSCSensorPrivate *priv = NULL;
+ 	SscSuidRequest msg;
+@@ -649,42 +608,16 @@
+ 	g_array_set_size (buf, ssc_suid_request__get_packed_size (&msg));
+ 	ssc_suid_request__pack (&msg, (unsigned char*) buf->data);
+ 
+-	ssc_client_send (priv->client,
+-			 SSC_SENSOR_UID_SUID_HIGH,
+-			 SSC_SENSOR_UID_SUID_LOW,
+-			 SSC_MSG_REQUEST_SUID,
+-			 buf,
+-			 g_task_get_cancellable (task),
+-			 (GAsyncReadyCallback)discovery_ready,
+-			 task);
++	request_send (self, SSC_SENSOR_UID_SUID_HIGH, SSC_SENSOR_UID_SUID_LOW, SSC_MSG_REQUEST_SUID, buf);
+ }
+ 
+ /*****************************************************************************/
+ 
+ static void
+-wait_for_sensor_service_ready (SSCClient *self, GAsyncResult *result, gpointer user_data)
+-{
+-	GError *error = NULL;
+-	GTask *task = G_TASK (user_data);
+-
+-	if (!ssc_client_send_finish (self, result, &error)) {
+-		g_task_return_error (task, error);
+-		g_clear_object (&task);
+-		return;
+-	}
+-
+-	/* Task completion will happen when sensor discovery is complete */
+-	g_debug ("Polled 'registry' sensor for service availability");
+-}
+-
+-static void
+-wait_for_sensor_service (SSCSensor *self, GTask *task)
+-{
+-	SSCSensorPrivate *priv = NULL;
++wait_for_sensor_service (SSCSensor *self)
++{
+ 	SscSuidRequest msg;
+ 	g_autoptr (GArray) buf = NULL;
+-
+-	priv = ssc_sensor_get_instance_private (self);
+ 
+ 	g_debug ("Checking sensor service availability");
+ 
+@@ -704,14 +637,7 @@
+ 	g_array_set_size (buf, ssc_suid_request__get_packed_size (&msg));
+ 	ssc_suid_request__pack (&msg, (unsigned char*) buf->data);
+ 
+-	ssc_client_send (priv->client,
+-			 SSC_SENSOR_UID_SUID_HIGH,
+-			 SSC_SENSOR_UID_SUID_LOW,
+-			 SSC_MSG_REQUEST_SUID,
+-			 buf,
+-			 g_task_get_cancellable (task),
+-			 (GAsyncReadyCallback)wait_for_sensor_service_ready,
+-			 task); 
++	request_send (self, SSC_SENSOR_UID_SUID_HIGH, SSC_SENSOR_UID_SUID_LOW, SSC_MSG_REQUEST_SUID, buf);
+ }
+ 
+ /*****************************************************************************/
+@@ -720,7 +646,6 @@
+ client_ready (SSCClient *client, GAsyncResult *result, gpointer user_data)
+ {
+ 	GTask *task = G_TASK (user_data);
+-	ReportReceivedContext *ctx = NULL;
+ 	SSCSensorPrivate *priv = NULL;
+ 	GError *error = NULL;
+ 	SSCSensor *self = NULL;
+@@ -736,20 +661,12 @@
+ 		return;
+ 	}
+ 
+-	ctx = g_slice_new (ReportReceivedContext);
+-	ctx->task = task;
+-	ctx->sensor = self;
+-
+-	/* Start listening for report signals */
+-	priv->report_id = g_signal_connect (priv->client,
+-			"report",
+-			G_CALLBACK (report_received),
+-			ctx);
++	request_begin (self, task);
+ 
+ 	/* Wait for sensor service before discovering sensor */
+ 	priv->service_available = FALSE;
+ 	priv->service_retries = 0;
+-	wait_for_sensor_service (self, task);
++	wait_for_sensor_service (self);
+ }
+ 
+ static void

@@ -1,0 +1,18 @@
+Subject: [PATCH] common: Wait for the main context without spinning
+
+The *_sync() functions polled the main context without ever blocking and
+used a whole CPU core until the DSP answered. Everything that ends the wait
+is a source of that context, so let it sleep.
+---
+diff --git a/src/libssc-common.c b/src/libssc-common.c
+--- a/src/libssc-common.c
++++ b/src/libssc-common.c
+@@ -53,7 +53,7 @@
+ 	g_mutex_lock (&ctx->mutex);
+ 	while (!ctx->finished) {
+ 		g_mutex_unlock (&ctx->mutex);
+-		g_main_context_iteration (g_main_context_default (), FALSE);
++		g_main_context_iteration (g_main_context_default (), TRUE);
+ 		g_mutex_lock (&ctx->mutex);
+ 	}
+ 	g_mutex_unlock (&ctx->mutex);

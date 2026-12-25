@@ -16,6 +16,6 @@ PATCHES=( "${FILESDIR}" )
 
 src_install() {
 	meson_src_install
-	# The system starts it with its own unit
-	rm -r "${ED}/usr/$(get_libdir)/systemd" || die
+	# The system starts it with its own unit, which attaches no client program
+	rm -r "${ED}/usr/$(get_libdir)/systemd" "${ED}/usr/libexec" || die
 }

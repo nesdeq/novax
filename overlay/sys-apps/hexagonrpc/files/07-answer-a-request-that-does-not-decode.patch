@@ -1,0 +1,260 @@
+Subject: [PATCH] hexagonrpcd: Answer a request that does not decode
+
+An input buffer of zero length was never counted as complete, so the size of
+the next one replaced it and the request did not decode. The listener then
+ended without an answer and left the remote caller waiting. Complete an empty
+buffer at once, and answer what still does not decode with AEE_EBADPARM, as
+Qualcomm's listener does.
+
+Allocate the input buffer of one megabyte once instead of for every request.
+---
+diff --git a/hexagonrpcd/iobuffer.c b/hexagonrpcd/iobuffer.c
+--- a/hexagonrpcd/iobuffer.c
++++ b/hexagonrpcd/iobuffer.c
+@@ -61,6 +61,10 @@
+ 	ctx->inbufs[ctx->idx].s = ctx->size;
+ 	ctx->inbufs[ctx->idx].p = buf;
+ 
++	// An empty buffer has no data that could complete it.
++	if (ctx->size == 0)
++		ctx->idx++;
++
+ 	return 0;
+ }
+ 
+@@ -143,7 +147,7 @@
+ 	ctx->buf_off = 0;
+ 	ctx->align = 0;
+ 
+-	ctx->inbufs = malloc(sizeof(*ctx->inbufs) * ctx->n_inbufs);
++	ctx->inbufs = calloc(ctx->n_inbufs, sizeof(*ctx->inbufs));
+ 	if (ctx->inbufs == NULL && ctx->n_inbufs != 0)
+ 		goto err;
+ 
+diff --git a/hexagonrpcd/listener.c b/hexagonrpcd/listener.c
+--- a/hexagonrpcd/listener.c
++++ b/hexagonrpcd/listener.c
+@@ -22,6 +22,7 @@
+ #include <inttypes.h>
+ #include <libhexagonrpc/fastrpc.h>
+ #include <libhexagonrpc/interfaces/remotectl.def>
++#include <stdbool.h>
+ #include <stddef.h>
+ #include <stdio.h>
+ #include <string.h>
+@@ -142,20 +143,11 @@
+ 				  uint32_t *handle,
+ 				  uint32_t *sc,
+ 				  const struct fastrpc_io_buffer *returned,
+-				  struct fastrpc_io_buffer **decoded)
+-{
+-	struct fastrpc_decoder_context *ctx;
+-	char *inbufs;
++				  uint32_t *inbufs_len, char *inbufs)
++{
+ 	char *outbufs = NULL;
+-	uint32_t inbufs_len;
+ 	uint32_t outbufs_len;
+ 	int ret;
+-
+-	inbufs = malloc(LISTENER_MAX_INPUT_SIZE);
+-	if (inbufs == NULL) {
+-		perror("Could not allocate listener input buffer");
+-		return -1;
+-	}
+ 
+ 	outbufs_len = outbufs_calculate_size(REMOTE_SCALARS_OUTBUFS(*sc), returned);
+ 
+@@ -163,8 +155,7 @@
+ 		outbufs = malloc(outbufs_len);
+ 		if (outbufs == NULL) {
+ 			perror("Could not allocate encoded output buffer");
+-			ret = -1;
+-			goto err_free_inbufs;
++			return -1;
+ 		}
+ 
+ 		outbufs_encode(REMOTE_SCALARS_OUTBUFS(*sc), returned, outbufs);
+@@ -174,49 +165,44 @@
+ 				  *rctx, result,
+ 				  outbufs_len, outbufs,
+ 				  rctx, handle, sc,
+-				  &inbufs_len, LISTENER_MAX_INPUT_SIZE, inbufs);
+-	if (ret) {
+-		if (ret == -1)
+-			perror("Could not fetch next FastRPC message");
+-		else
+-			fprintf(stderr, "Could not fetch next FastRPC message: %d\n", ret);
+-
+-		goto err_free_outbufs;
+-	}
++				  inbufs_len, LISTENER_MAX_INPUT_SIZE, inbufs);
++	if (ret == -1)
++		perror("Could not fetch next FastRPC message");
++	else if (ret)
++		fprintf(stderr, "Could not fetch next FastRPC message: %d\n", ret);
++
++	free(outbufs);
++	return ret;
++}
++
++static int decode_inbufs(uint32_t sc, uint32_t inbufs_len, const char *inbufs,
++			 struct fastrpc_io_buffer **decoded)
++{
++	struct fastrpc_decoder_context *ctx;
++	bool complete;
+ 
+ 	if (inbufs_len > LISTENER_MAX_INPUT_SIZE) {
+ 		fprintf(stderr, "FastRPC input exceeds the %u-byte limit\n",
+ 				LISTENER_MAX_INPUT_SIZE);
+-		ret = -1;
+-		goto err_free_outbufs;
+-	}
+-
+-	ctx = inbuf_decode_start(*sc);
++		return -1;
++	}
++
++	ctx = inbuf_decode_start(sc);
+ 	if (!ctx) {
+ 		perror("Could not start decoding");
+-		ret = -1;
+-		goto err_free_outbufs;
+-	}
+-
+-	ret = inbuf_decode(ctx, inbufs_len, inbufs);
+-	if (ret) {
+-		perror("Could not decode");
+-		goto err_free_outbufs;
+-	}
+-
+-	if (!inbuf_decode_is_complete(ctx)) {
+-		fprintf(stderr, "Expected more input buffers\n");
+-		ret = -1;
+-		goto err_free_outbufs;
+-	}
+-
++		return -1;
++	}
++
++	complete = !inbuf_decode(ctx, inbufs_len, inbufs)
++		&& inbuf_decode_is_complete(ctx);
+ 	*decoded = inbuf_decode_finish(ctx);
+-
+-err_free_outbufs:
+-	free(outbufs);
+-err_free_inbufs:
+-	free(inbufs);
+-	return ret;
++	if (complete)
++		return 0;
++
++	fprintf(stderr, "Could not decode the input buffers\n");
++	iobuf_free(REMOTE_SCALARS_INBUFS(sc), *decoded);
++	*decoded = NULL;
++	return -1;
+ }
+ 
+ static int invoke_requested_procedure(size_t n_ifaces,
+@@ -347,6 +333,8 @@
+ 	uint32_t rctx = 0;
+ 	uint32_t sc = REMOTE_SCALARS_MAKE(0, 0, 0);
+ 	uint32_t n_outbufs = 0;
++	uint32_t inbufs_len;
++	char *inbufs;
+ 	int ret;
+ 
+ 	ret = adsp_listener_init2(fd);
+@@ -355,10 +343,16 @@
+ 		return ret;
+ 	}
+ 
++	inbufs = malloc(LISTENER_MAX_INPUT_SIZE);
++	if (inbufs == NULL) {
++		perror("Could not allocate listener input buffer");
++		return -1;
++	}
++
+ 	while (!ret) {
+ 		ret = return_for_next_invoke(fd,
+ 					     result, &rctx, &handle, &sc,
+-					     returned, &decoded);
++					     returned, &inbufs_len, inbufs);
+ 		if (ret)
+ 			break;
+ 
+@@ -366,9 +360,12 @@
+ 			iobuf_free(n_outbufs, returned);
+ 		returned = NULL;
+ 
+-		ret = invoke_requested_procedure(n_ifaces, ifaces,
+-						 handle, sc, &result,
+-						 decoded, &returned);
++		result = AEE_EBADPARM;
++		ret = decode_inbufs(sc, inbufs_len, inbufs, &decoded);
++		if (!ret)
++			ret = invoke_requested_procedure(n_ifaces, ifaces,
++							 handle, sc, &result,
++							 decoded, &returned);
+ 
+ 		if (decoded != NULL)
+ 			iobuf_free(REMOTE_SCALARS_INBUFS(sc), decoded);
+@@ -389,5 +386,6 @@
+ 		n_outbufs = REMOTE_SCALARS_OUTBUFS(sc);
+ 	}
+ 
++	free(inbufs);
+ 	return ret;
+ }
+diff --git a/tests/test_iobuffer.c b/tests/test_iobuffer.c
+--- a/tests/test_iobuffer.c
++++ b/tests/test_iobuffer.c
+@@ -103,6 +103,37 @@
+ 	return 0;
+ }
+ 
++static int test_in_zero_size(void)
++{
++	static const unsigned char src[] = {
++		0x00, 0x00, 0x00, 0x00,
++		0x02, 0x00, 0x00, 0x00,
++		':', 'D',
++		0x00, 0x00, 0x00, 0x00,
++	};
++	struct fastrpc_decoder_context *ctx;
++	struct fastrpc_io_buffer *bufs;
++
++	ctx = inbuf_decode_start(REMOTE_SCALARS_MAKE(1, 3, 0));
++	if (ctx == NULL)
++		return 1;
++
++	inbuf_decode(ctx, sizeof(src), src);
++
++	if (!inbuf_decode_is_complete(ctx))
++		return 1;
++
++	bufs = inbuf_decode_finish(ctx);
++
++	if (bufs[0].s != 0 || bufs[1].s != 2 || bufs[2].s != 0
++	 || memcmp(bufs[1].p, ":D", 2))
++		return 1;
++
++	iobuf_free(3, bufs);
++
++	return 0;
++}
++
+ static int test_in_normal(void)
+ {
+ 	struct fastrpc_decoder_context *ctx;
+@@ -227,6 +258,10 @@
+ 	if (ret)
+ 		return ret;
+ 
++	ret = test_in_zero_size();
++	if (ret)
++		return ret;
++
+ 	ret = test_in_normal();
+ 	if (ret)
+ 		return ret;

@@ -1,0 +1,41 @@
+Subject: [PATCH] ssc: load the sensor libraries once and for good
+
+Unloading libssc leaves its GLib types registered. The next load registers them
+again, which GLib refuses, and the sensor stays off until a restart.
+
+---
+diff --git a/src/drivers/ssc/runtime.rs b/src/drivers/ssc/runtime.rs
+--- a/src/drivers/ssc/runtime.rs
++++ b/src/drivers/ssc/runtime.rs
+@@ -1,4 +1,8 @@
+-use std::{error::Error, ptr::null_mut, sync::Arc};
++use std::{
++    error::Error,
++    ptr::null_mut,
++    sync::{Arc, OnceLock},
++};
+ 
+ use crate::drivers::ssc::bindings::{
+     gpointer, FnSscSensorCloseSync, FnSscSensorNewSync, FnSscSensorOpenSync, GCallback, GClosure, GError, GObject,
+@@ -108,12 +112,19 @@
+ }
+ 
+ impl SscRuntime {
++    /// Loads the libraries once and for good: GLib can't register their types a second time.
+     pub fn load() -> Result<Arc<Self>, Box<dyn Error + Send + Sync>> {
+-        Ok(Arc::new(Self {
++        static RUNTIME: OnceLock<Arc<SscRuntime>> = OnceLock::new();
++
++        if let Some(runtime) = RUNTIME.get() {
++            return Ok(runtime.clone());
++        }
++        let runtime = Arc::new(Self {
+             // SAFETY: Gives access to a bunch of function handles. This is safe as long as we use them as intended.
+             // The handles are valid as long as this SscRuntime is.
+             dylibs: unsafe { SscDylibs::load()? },
+-        }))
++        });
++        Ok(RUNTIME.get_or_init(|| runtime).clone())
+     }
+ 
+     /// Converts a GLib error ptr to a basic string (or None if the error is null)

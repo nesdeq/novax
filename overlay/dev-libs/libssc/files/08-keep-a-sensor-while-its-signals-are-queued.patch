@@ -1,0 +1,202 @@
+Subject: [PATCH] sensor: Keep a sensor while its signals are queued
+
+A report is passed on from an idle source that does not hold the sensor. If
+the last reference goes in between, the signal is emitted on freed memory.
+Releasing the client runs the main context, so a sensor that is still enabled
+can also get reports while it is being disposed of. Hold the sensor for each
+queued signal and stop listening before the client goes.
+---
+diff --git a/src/libssc-sensor-accelerometer.c b/src/libssc-sensor-accelerometer.c
+--- a/src/libssc-sensor-accelerometer.c
++++ b/src/libssc-sensor-accelerometer.c
+@@ -45,6 +45,7 @@
+ static void
+ signal_context_free (SignalContext *ctx)
+ {
++	g_object_unref (ctx->sensor);
+ 	g_slice_free (SignalContext, ctx);
+ }
+ 
+@@ -93,7 +94,7 @@
+ 
+ 			/* Emit signal in main context instead of thread's context */
+ 			ctx = g_slice_new0 (SignalContext);
+-			ctx->sensor = sensor;
++			ctx->sensor = g_object_ref (sensor);
+ 
+ 			/* Apply mount matrix specified in https://www.kernel.org/doc/Documentation/devicetree/bindings/iio/mount-matrix.txt */
+ 			ctx->x = mount_matrix[0][0] * x + mount_matrix[0][1] * y + mount_matrix[0][2] * z;
+@@ -151,6 +152,7 @@
+ 
+ 	if (priv->report_id)
+ 		g_signal_handler_disconnect (client, priv->report_id);
++	priv->report_id = 0;
+ 	g_object_unref (client);
+ 
+ 	/* Close sensor */
+diff --git a/src/libssc-sensor-compass.c b/src/libssc-sensor-compass.c
+--- a/src/libssc-sensor-compass.c
++++ b/src/libssc-sensor-compass.c
+@@ -43,6 +43,7 @@
+ static void
+ signal_context_free (SignalContext *ctx)
+ {
++	g_object_unref (ctx->sensor);
+ 	g_slice_free (SignalContext, ctx);
+ }
+ 
+@@ -125,7 +126,7 @@
+ 
+ 			/* Emit signal in main context instead of thread's context */
+ 			ctx = g_slice_new0 (SignalContext);
+-			ctx->sensor = sensor;
++			ctx->sensor = g_object_ref (sensor);
+ 			ctx->azimuth = azimuth;
+ 			g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, emit_signal, ctx, (GDestroyNotify)signal_context_free);
+ 		}
+@@ -178,6 +179,7 @@
+ 
+ 	if (priv->report_id)
+ 		g_signal_handler_disconnect (client, priv->report_id);
++	priv->report_id = 0;
+ 	g_object_unref (client);
+ 
+ 	/* Close sensor */
+diff --git a/src/libssc-sensor-gyroscope.c b/src/libssc-sensor-gyroscope.c
+--- a/src/libssc-sensor-gyroscope.c
++++ b/src/libssc-sensor-gyroscope.c
+@@ -45,6 +45,7 @@
+ static void
+ signal_context_free (SignalContext *ctx)
+ {
++	g_object_unref (ctx->sensor);
+ 	g_slice_free (SignalContext, ctx);
+ }
+ 
+@@ -91,7 +92,7 @@
+ 
+ 			/* Emit signal in main context instead of thread's context */
+ 			ctx = g_slice_new0 (SignalContext);
+-			ctx->sensor = sensor;
++			ctx->sensor = g_object_ref (sensor);
+ 			ctx->x = x;
+ 			ctx->y = y;
+ 			ctx->z = z;
+@@ -146,6 +147,7 @@
+ 
+ 	if (priv->report_id)
+ 		g_signal_handler_disconnect (client, priv->report_id);
++	priv->report_id = 0;
+ 	g_object_unref (client);
+ 
+ 	/* Close sensor */
+diff --git a/src/libssc-sensor-light.c b/src/libssc-sensor-light.c
+--- a/src/libssc-sensor-light.c
++++ b/src/libssc-sensor-light.c
+@@ -43,6 +43,7 @@
+ static void
+ signal_context_free (SignalContext *ctx)
+ {
++	g_object_unref (ctx->sensor);
+ 	g_slice_free (SignalContext, ctx);
+ }
+ 
+@@ -87,7 +88,7 @@
+ 			/* Emit signal in main context instead of thread's context if intensity is positive */
+ 			if (intensity >= 0.0) {
+ 				ctx = g_slice_new0 (SignalContext);
+-				ctx->sensor = sensor;
++				ctx->sensor = g_object_ref (sensor);
+ 				ctx->intensity = intensity;
+ 				g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, emit_signal, ctx, (GDestroyNotify)signal_context_free);
+ 			}
+@@ -141,6 +142,7 @@
+ 
+ 	if (priv->report_id)
+ 		g_signal_handler_disconnect (client, priv->report_id);
++	priv->report_id = 0;
+ 	g_object_unref (client);
+ 
+ 	/* Close sensor */
+diff --git a/src/libssc-sensor-magnetometer.c b/src/libssc-sensor-magnetometer.c
+--- a/src/libssc-sensor-magnetometer.c
++++ b/src/libssc-sensor-magnetometer.c
+@@ -45,6 +45,7 @@
+ static void
+ signal_context_free (SignalContext *ctx)
+ {
++	g_object_unref (ctx->sensor);
+ 	g_slice_free (SignalContext, ctx);
+ }
+ 
+@@ -91,7 +92,7 @@
+ 
+ 			/* Emit signal in main context instead of thread's context */
+ 			ctx = g_slice_new0 (SignalContext);
+-			ctx->sensor = sensor;
++			ctx->sensor = g_object_ref (sensor);
+ 			ctx->x = x;
+ 			ctx->y = y;
+ 			ctx->z = z;
+@@ -146,6 +147,7 @@
+ 
+ 	if (priv->report_id)
+ 		g_signal_handler_disconnect (client, priv->report_id);
++	priv->report_id = 0;
+ 	g_object_unref (client);
+ 
+ 	/* Close sensor */
+diff --git a/src/libssc-sensor-proximity.c b/src/libssc-sensor-proximity.c
+--- a/src/libssc-sensor-proximity.c
++++ b/src/libssc-sensor-proximity.c
+@@ -49,6 +49,7 @@
+ static void
+ signal_context_free (SignalContext *ctx)
+ {
++	g_object_unref (ctx->sensor);
+ 	g_slice_free (SignalContext, ctx);
+ }
+ 
+@@ -141,7 +142,7 @@
+ 
+ 			/* Emit signal in main context instead of thread's context */
+ 			ctx = g_slice_new0 (SignalContext);
+-			ctx->sensor = sensor;
++			ctx->sensor = g_object_ref (sensor);
+ 			ctx->near = near;
+ 			g_idle_add_full (G_PRIORITY_DEFAULT_IDLE, emit_signal, ctx, (GDestroyNotify)signal_context_free);
+ 		}
+@@ -191,6 +192,7 @@
+ 		      NULL);
+ 	if (priv->report_id)
+ 		g_signal_handler_disconnect (client, priv->report_id);
++	priv->report_id = 0;
+ 	g_object_unref (client);
+ 
+ 	/* Close sensor */
+diff --git a/src/libssc-sensor.c b/src/libssc-sensor.c
+--- a/src/libssc-sensor.c
++++ b/src/libssc-sensor.c
+@@ -769,15 +769,13 @@
+ 	SSCSensor *self = SSC_SENSOR (object);
+ 	SSCSensorPrivate *priv = ssc_sensor_get_instance_private (self);
+ 
+-	if (priv->name)
+-		g_free (priv->name);
+-
+-	if (priv->vendor)
+-		g_free (priv->vendor);
+-
+-	if (priv->data_type)
+-		g_free (priv->data_type);
+-
++	g_clear_pointer (&priv->name, g_free);
++	g_clear_pointer (&priv->vendor, g_free);
++	g_clear_pointer (&priv->data_type, g_free);
++
++	/* Releasing the client runs the main context, which may still bring reports */
++	if (priv->client)
++		g_signal_handlers_disconnect_by_data (priv->client, self);
+ 	g_clear_object (&priv->client);
+ }
+ 

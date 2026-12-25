@@ -1,0 +1,131 @@
+Subject: [PATCH] hexagonrpcd: Store the files of the sensor drivers
+
+Writes below the persistent sensor directory are allowed, but only names
+below its registry directory have a place in the virtual tree. Files that a
+driver keeps next to the registry, such as the calibration of the QMI8658,
+failed with "No such file or directory". Open and stat such names where
+remove and rename already look for them.
+---
+diff --git a/hexagonrpcd/apps_std.c b/hexagonrpcd/apps_std.c
+--- a/hexagonrpcd/apps_std.c
++++ b/hexagonrpcd/apps_std.c
+@@ -38,6 +38,7 @@
+ 	int rootfd;
+ 	int adsp_avs_cfg_dirfd;
+ 	int adsp_library_dirfd;
++	int sensor_dirfd;
+ 	int sensor_persist_dirfd;
+ 	struct hexagonfs_fd *fds[HEXAGONFS_MAX_FD];
+ };
+@@ -371,13 +372,35 @@
+ 	return 0;
+ }
+ 
++/*
++ * Files below the persistent sensor tree are found in the same directory that
++ * remove and rename use. Everything else is read-only.
++ */
++static int apps_std_open(struct apps_std_ctx *ctx, int dirfd,
++			 const char *name, int flags)
++{
++	char *sensor_path = apps_std_sensor_path(name);
++	int fd;
++
++	if (sensor_path != NULL && *sensor_path != '\0')
++		fd = hexagonfs_openat_flags(ctx->fds, ctx->rootfd,
++					    ctx->sensor_dirfd, sensor_path,
++					    flags, 0644);
++	else if ((flags & O_ACCMODE) != O_RDONLY)
++		fd = -EROFS;
++	else
++		fd = hexagonfs_openat(ctx->fds, ctx->rootfd, dirfd, name);
++
++	free(sensor_path);
++	return fd;
++}
++
+ static uint32_t apps_std_fopen_with_env(void *data,
+ 					const struct fastrpc_io_buffer *inbufs,
+ 					struct fastrpc_io_buffer *outbufs)
+ {
+ 	struct apps_std_ctx *ctx = data;
+ 	uint32_t *out = outbufs[0].p;
+-	char *sensor_path = NULL;
+ 	char rw_mode;
+ 	int flags;
+ 	int dirfd, fd;
+@@ -406,19 +429,6 @@
+ 	if (inbufs[4].s > 1 && ((const char *) inbufs[4].p)[1] == '+')
+ 		flags = (flags & ~O_ACCMODE) | O_RDWR;
+ 
+-	/*
+-	 * The DSP library search path is also used as the base for absolute
+-	 * registry paths. Permit write-mode opens only below the persistent
+-	 * sensor tree; all firmware and configuration mappings stay read-only.
+-	 */
+-	if ((flags & O_ACCMODE) != O_RDONLY) {
+-		sensor_path = apps_std_sensor_path(inbufs[3].p);
+-		if (sensor_path == NULL || *sensor_path == '\0') {
+-			free(sensor_path);
+-			return AEE_EREADONLY;
+-		}
+-	}
+-
+ 	if (!strcmp(inbufs[1].p, "ADSP_LIBRARY_PATH")) {
+ 		dirfd = ctx->adsp_library_dirfd;
+ 	} else if (!strcmp(inbufs[1].p, "ADSP_AVS_CFG_PATH")) {
+@@ -426,27 +436,23 @@
+ 	} else {
+ 		fprintf(stderr, "Unknown search directory %s\n",
+ 				(const char *) inbufs[1].p);
+-		free(sensor_path);
+ 		return AEE_EBADPARM;
+ 	}
+ 
+ 	if (dirfd < 0) {
+ 		fprintf(stderr, "Could not open virtual %s: %s\n",
+ 				(const char *) inbufs[1].p, strerror(-dirfd));
+-		free(sensor_path);
+-		return AEE_EFAILED;
+-	}
+-
+-	fd = hexagonfs_openat_flags(ctx->fds, ctx->rootfd, dirfd,
+-				    inbufs[3].p, flags, 0644);
+-	free(sensor_path);
++		return AEE_EFAILED;
++	}
++
++	fd = apps_std_open(ctx, dirfd, inbufs[3].p, flags);
+ 	if (fd < 0) {
+ 		fprintf(stderr, "openat($%s, %s, %c) failed: %s\n",
+ 				(const char *) inbufs[1].p,
+ 				(const char *) inbufs[3].p,
+ 				rw_mode,
+ 				strerror(-fd));
+-		return AEE_EFAILED;
++		return fd == -EROFS ? AEE_EREADONLY : AEE_EFAILED;
+ 	}
+ 
+ #ifdef HEXAGONRPC_VERBOSE
+@@ -566,7 +572,7 @@
+ 	if (((const char *) inbufs[1].p)[inbufs[1].s - 1] != 0)
+ 		return AEE_EBADPARM;
+ 
+-	fd = hexagonfs_openat(ctx->fds, ctx->rootfd, ctx->adsp_library_dirfd, pathname);
++	fd = apps_std_open(ctx, ctx->adsp_library_dirfd, pathname, O_RDONLY);
+ 	if (fd < 0) {
+ 		fprintf(stderr, "Could not open %s: %s\n",
+ 				pathname, strerror(-fd));
+@@ -634,6 +640,12 @@
+ 						   ctx->rootfd,
+ 						   ctx->rootfd,
+ 						   "/usr/lib/qcom/adsp/");
++	ctx->sensor_dirfd = hexagonfs_openat(ctx->fds,
++					     ctx->rootfd,
++					     ctx->rootfd,
++					     "/persist/sensors/registry/");
++	if (ctx->sensor_dirfd < 0)
++		goto err_close_fds;
+ 
+ 	prefix_len = strlen(prefix);
+ 	sensor_persist = malloc(prefix_len + strlen("/sensors") + 1);
