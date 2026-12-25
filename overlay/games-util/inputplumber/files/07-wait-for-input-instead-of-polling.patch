@@ -1,0 +1,344 @@
+Subject: [PATCH] source: wait for input instead of polling
+
+Every evdev device was polled 400 times a second, also while nobody touched
+it. The kernel wakes the reader when there is input, and an eventfd wakes it
+for commands. Motion sensors are polled at their sample rate.
+---
+diff --git a/Cargo.toml b/Cargo.toml
+index 034975a..88a1c35 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -129,7 +129,7 @@ log = { version = "0.4.29", features = [
+   "release_max_level_debug",
+ ] }
+ mio = { version = "1.1.1", features = ["os-poll", "os-ext", "net"] }
+-nix = { version = "0.30.1", features = ["fs"] }
++nix = { version = "0.30.1", features = ["event", "fs", "poll"] }
+ packed_struct = "0.10.1"
+ procfs = "0.18.0"
+ ratatui = "0.30.0"
+diff --git a/src/drivers/ssc/driver.rs b/src/drivers/ssc/driver.rs
+index 1cbd886..8e60ae9 100644
+--- a/src/drivers/ssc/driver.rs
++++ b/src/drivers/ssc/driver.rs
+@@ -75,6 +75,11 @@ impl Driver {
+         })
+     }
+ 
++    /// The time between two samples of a sensor.
++    pub fn sample_period(&self) -> Duration {
++        Duration::from_secs_f64(1.0 / self.sample_rate)
++    }
++
+     /// Open whichever sensors are still closed, at most once per OPEN_RETRY.
+     fn try_open(&mut self) {
+         if (self.gyroscope.is_some() && self.accelerometer.is_some())
+diff --git a/src/input/event/evdev/translator.rs b/src/input/event/evdev/translator.rs
+index d922d9a..28cddc5 100644
+--- a/src/input/event/evdev/translator.rs
++++ b/src/input/event/evdev/translator.rs
+@@ -154,6 +154,11 @@ impl EventTranslator {
+         self.translatable_events.contains(&event_signature)
+     }
+ 
++    /// Returns true if events wait to be emitted by a later poll
++    pub fn has_scheduled_events(&self) -> bool {
++        !self.scheduled_events.is_empty()
++    }
++
+     /// Poll for scheduled events
+     pub fn poll(&mut self) -> Vec<NativeEvent> {
+         let mut ready_events = vec![];
+diff --git a/src/input/source/client.rs b/src/input/source/client.rs
+index 462d0c3..877c43e 100644
+--- a/src/input/source/client.rs
++++ b/src/input/source/client.rs
+@@ -1,6 +1,10 @@
+-use std::{sync::mpsc::channel, time::Duration};
++use std::{
++    sync::{mpsc::channel, Arc},
++    time::Duration,
++};
+ 
+ use evdev::FFEffectData;
++use nix::sys::eventfd::EventFd;
+ use thiserror::Error;
+ use tokio::sync::mpsc::{
+     error::{SendError, SendTimeoutError, TrySendError},
+@@ -42,21 +46,56 @@ impl From<TrySendError<SourceCommand>> for ClientError {
+     }
+ }
+ 
+-/// A client for communicating with a source device
++/// Sends commands to a source device and ends its wait for input.
+ #[derive(Debug, Clone)]
+-pub struct SourceDeviceClient {
++struct CommandSender {
+     tx: Sender<SourceCommand>,
++    wake: Option<Arc<EventFd>>,
+ }
+ 
+-impl From<Sender<SourceCommand>> for SourceDeviceClient {
+-    fn from(tx: Sender<SourceCommand>) -> Self {
+-        SourceDeviceClient::new(tx)
++impl CommandSender {
++    fn wake(&self) {
++        if let Some(wake) = &self.wake {
++            let _ = wake.write(1);
++        }
++    }
++
++    async fn send(&self, cmd: SourceCommand) -> Result<(), SendError<SourceCommand>> {
++        self.tx.send(cmd).await?;
++        self.wake();
++        Ok(())
++    }
++
++    async fn send_timeout(
++        &self,
++        cmd: SourceCommand,
++        timeout: Duration,
++    ) -> Result<(), SendTimeoutError<SourceCommand>> {
++        self.tx.send_timeout(cmd, timeout).await?;
++        self.wake();
++        Ok(())
++    }
++
++    fn try_send(&self, cmd: SourceCommand) -> Result<(), TrySendError<SourceCommand>> {
++        self.tx.try_send(cmd)?;
++        self.wake();
++        Ok(())
+     }
+ }
+ 
++/// A client for communicating with a source device
++#[derive(Debug, Clone)]
++pub struct SourceDeviceClient {
++    tx: CommandSender,
++}
++
+ impl SourceDeviceClient {
+-    pub fn new(tx: Sender<SourceCommand>) -> Self {
+-        Self { tx }
++    /// The device waits for input on the given eventfd, too. Without one it
++    /// polls for commands.
++    pub fn new(tx: Sender<SourceCommand>, wake: Option<Arc<EventFd>>) -> Self {
++        Self {
++            tx: CommandSender { tx, wake },
++        }
+     }
+ 
+     /// Send the given command to the source device. This method uses a timeout
+diff --git a/src/input/source/evdev/gamepad.rs b/src/input/source/evdev/gamepad.rs
+index b0a9c5f..f09a866 100644
+--- a/src/input/source/evdev/gamepad.rs
++++ b/src/input/source/evdev/gamepad.rs
+@@ -1,5 +1,5 @@
+ use std::fmt::Debug;
+-use std::os::fd::AsFd;
++use std::os::fd::{AsFd, BorrowedFd};
+ use std::{collections::HashMap, error::Error};
+ 
+ use evdev::{
+@@ -55,8 +55,6 @@ impl GamepadEventDevice {
+         device.grab()?;
+ 
+         // Set the device to do non-blocking reads
+-        // TODO: use epoll to wake up when data is available
+-        // https://github.com/emberian/evdev/blob/main/examples/evtest_nonblocking.rs
+         let fd = device.as_fd();
+         nix::fcntl::fcntl(fd, FcntlArg::F_SETFL(OFlag::O_NONBLOCK))?;
+ 
+@@ -557,6 +555,13 @@ impl SourceInputDevice for GamepadEventDevice {
+         Ok(native_events)
+     }
+ 
++    fn wait_fd(&self) -> Option<BorrowedFd<'_>> {
++        match &self.translator {
++            Some(translator) if translator.has_scheduled_events() => None,
++            _ => Some(self.device.as_fd()),
++        }
++    }
++
+     /// Returns the possible input events this device is capable of emitting
+     fn get_capabilities(&self) -> Result<Vec<Capability>, InputError> {
+         let mut capabilities = vec![];
+diff --git a/src/input/source/evdev/keyboard.rs b/src/input/source/evdev/keyboard.rs
+index abf9de5..41ed3b8 100644
+--- a/src/input/source/evdev/keyboard.rs
++++ b/src/input/source/evdev/keyboard.rs
+@@ -1,5 +1,5 @@
+ use std::fmt::Debug;
+-use std::os::fd::AsFd;
++use std::os::fd::{AsFd, BorrowedFd};
+ use std::{collections::HashMap, error::Error};
+ 
+ use evdev::{Device, EventType, InputEvent};
+@@ -43,8 +43,6 @@ impl KeyboardEventDevice {
+         }
+ 
+         // Set the device to do non-blocking reads
+-        // TODO: use epoll to wake up when data is available
+-        // https://github.com/emberian/evdev/blob/main/examples/evtest_nonblocking.rs
+         let fd = device.as_fd();
+         nix::fcntl::fcntl(fd, FcntlArg::F_SETFL(OFlag::O_NONBLOCK))?;
+ 
+@@ -139,6 +137,13 @@ impl SourceInputDevice for KeyboardEventDevice {
+         Ok(native_events)
+     }
+ 
++    fn wait_fd(&self) -> Option<BorrowedFd<'_>> {
++        match &self.translator {
++            Some(translator) if translator.has_scheduled_events() => None,
++            _ => Some(self.device.as_fd()),
++        }
++    }
++
+     /// Returns the possible input events this device is capable of emitting
+     fn get_capabilities(&self) -> Result<Vec<Capability>, InputError> {
+         let mut capabilities = vec![];
+diff --git a/src/input/source/fastrpc/ssc_imu.rs b/src/input/source/fastrpc/ssc_imu.rs
+index 3eee50c..a8e8cd0 100644
+--- a/src/input/source/fastrpc/ssc_imu.rs
++++ b/src/input/source/fastrpc/ssc_imu.rs
+@@ -1,4 +1,4 @@
+-use std::{collections::HashSet, error::Error, fmt::Debug};
++use std::{collections::HashSet, error::Error, fmt::Debug, time::Duration};
+ 
+ use crate::{
+     config::ImuConfig,
+@@ -46,6 +46,11 @@ impl SscImu {
+ 
+         Ok(Self { driver })
+     }
++
++    /// The time between two samples of a sensor.
++    pub fn sample_period(&self) -> Duration {
++        self.driver.sample_period()
++    }
+ }
+ 
+ impl SourceInputDevice for SscImu {
+diff --git a/src/input/source/fastrpc.rs b/src/input/source/fastrpc.rs
+index 4a88e0b..7ec2619 100644
+--- a/src/input/source/fastrpc.rs
++++ b/src/input/source/fastrpc.rs
+@@ -12,7 +12,9 @@ use crate::{
+     udev::device::UdevDevice,
+ };
+ 
+-use super::{InputError, OutputError, SourceDeviceCompatible, SourceDriver};
++use super::{
++    InputError, OutputError, SourceDeviceCompatible, SourceDriver, SourceDriverOptions,
++};
+ 
+ enum DriverType {
+     // Unknown,
+@@ -87,8 +89,17 @@ impl FastRpcDevice {
+             // DriverType::Unknown => Err("No driver for FastRPC interface found".into()),
+             DriverType::SscImu => {
+                 let device = SscImu::new(device_info.clone(), imu_config)?;
+-                let source_device =
+-                    SourceDriver::new(composite_device, device, device_info.into(), conf);
++                let options = SourceDriverOptions {
++                    poll_rate: device.sample_period(),
++                    ..Default::default()
++                };
++                let source_device = SourceDriver::new_with_options(
++                    composite_device,
++                    device,
++                    device_info.into(),
++                    options,
++                    conf,
++                );
+                 Ok(Self::SscImu(source_device))
+             }
+         }
+diff --git a/src/input/source/mod.rs b/src/input/source/mod.rs
+index 68e5ecc..e1b2bef 100644
+--- a/src/input/source/mod.rs
++++ b/src/input/source/mod.rs
+@@ -2,6 +2,7 @@ use std::{
+     collections::HashSet,
+     env,
+     error::Error,
++    os::fd::{AsFd, BorrowedFd},
+     str::FromStr,
+     sync::{Arc, Mutex, MutexGuard},
+     thread,
+@@ -10,6 +11,10 @@ use std::{
+ 
+ use ::evdev::FFEffectData;
+ use led::LedDevice;
++use nix::{
++    poll::{poll, PollFd, PollFlags, PollTimeout},
++    sys::eventfd::{EfdFlags, EventFd},
++};
+ use packed_struct::types::SizedInteger;
+ use thiserror::Error;
+ use tokio::sync::mpsc::{self, error::TryRecvError};
+@@ -120,6 +125,12 @@ pub trait SourceInputDevice {
+     /// Poll the given input device for input events
+     fn poll(&mut self) -> Result<Vec<NativeEvent>, InputError>;
+ 
++    /// The descriptor that becomes readable when there is something to poll
++    /// for. Without one the device is polled at its poll rate.
++    fn wait_fd(&self) -> Option<BorrowedFd<'_>> {
++        None
++    }
++
+     /// Returns the possible input events this device is capable of emitting
+     fn get_capabilities(&self) -> Result<Vec<Capability>, InputError>;
+ 
+@@ -227,6 +238,8 @@ pub struct SourceDriver<T: SourceInputDevice + SourceOutputDevice> {
+     composite_device: CompositeDeviceClient,
+     tx: mpsc::Sender<SourceCommand>,
+     rx: mpsc::Receiver<SourceCommand>,
++    /// Readable once a command was sent
++    wake: Option<Arc<EventFd>>,
+ }
+ 
+ impl<T: SourceInputDevice + SourceOutputDevice + Send + 'static> SourceDriver<T> {
+@@ -250,6 +263,8 @@ impl<T: SourceInputDevice + SourceOutputDevice + Send + 'static> SourceDriver<T>
+         config: Option<config::SourceDevice>,
+     ) -> Self {
+         let (tx, rx) = mpsc::channel(options.buffer_size);
++        let flags = EfdFlags::EFD_CLOEXEC | EfdFlags::EFD_NONBLOCK;
++        let wake = EventFd::from_flags(flags).ok().map(Arc::new);
+ 
+         // Check to see if the device configuration calls for event filtering
+         let mut events_exclude_all = false;
+@@ -302,6 +317,7 @@ impl<T: SourceInputDevice + SourceOutputDevice + Send + 'static> SourceDriver<T>
+             composite_device,
+             tx,
+             rx,
++            wake,
+         }
+     }
+ 
+@@ -377,7 +393,7 @@ impl<T: SourceInputDevice + SourceOutputDevice + Send + 'static> SourceDriver<T>
+ 
+     /// Returns a transmitter channel that can be used to send events to this device
+     pub fn client(&self) -> SourceDeviceClient {
+-        self.tx.clone().into()
++        SourceDeviceClient::new(self.tx.clone(), self.wake.clone())
+     }
+ 
+     /// Returns udev device information about the device as a reference
+@@ -480,6 +496,16 @@ impl<T: SourceInputDevice + SourceOutputDevice + Send + 'static> SourceDriver<T>
+                         break;
+                     }
+ 
++                    if let (Some(wake), Some(fd)) = (&self.wake, implementation.wait_fd()) {
++                        if rx.is_empty() {
++                            // A failed device also ends the wait, and the next poll reports it
++                            let mut fds = [fd, wake.as_fd()].map(|fd| PollFd::new(fd, PollFlags::POLLIN));
++                            let _ = poll(&mut fds, PollTimeout::NONE);
++                            let _ = wake.read();
++                        }
++                        continue;
++                    }
++
+                     let poll_time = poll_time_start.elapsed();
+                     // Sleep up to the configured duration after polling timeout
+                     if let Some(remaining) = self.options.poll_rate.checked_sub(poll_time) {
