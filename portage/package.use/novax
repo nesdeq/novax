@@ -22,5 +22,7 @@ sys-apps/baselayout build
 sys-apps/iproute2 -iptables
 sys-apps/util-linux -python
 sys-devel/gcc -fortran -lto -sanitize
+# Steam moves the mouse through X11, and gamescope only learns of it this way.
+x11-base/xwayland libei
 # Mesa has its own copy, and this one fails -Werror=strict-aliasing.
 x11-libs/libdrm -video_cards_freedreno
