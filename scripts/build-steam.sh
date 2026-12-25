@@ -37,7 +37,7 @@ for library in libFLAC.so.8 libSDL2-2.0.so.0 libasyncns.so.0 libatk-1.0.so.0 lib
     cp "$runtime"/steam-runtime-steamrt-arm64/steamrt3c_platform_*/files/lib/aarch64-linux-gnu/"$library"* \
         "$steam/lib/aarch64-linux-gnu/${library##*/}"
 done
-for link in steam: root: sdk32:/linux32 sdk64:/linux64 sdkarm64:/linuxarm64 bin32:/ubuntu12_32 bin64:/ubuntu12_64; do
+for link in steam: root: sdk32:/linux32 sdk64:/linux64 sdkarm64:/linuxarm64 bin32:/ubuntu12_32; do
     ln -s "../.local/share/Steam${link#*:}" "$home/.steam/${link%:*}"
 done
 # In Deck mode Steam always goes back to a steamdeck channel. The session picks the ARM one when it starts Steam.
