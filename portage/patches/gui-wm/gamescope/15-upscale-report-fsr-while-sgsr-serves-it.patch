@@ -1,0 +1,46 @@
+Subject: [PATCH] upscale: report FSR as active when SGSR serves the request
+
+Steam and MangoHud ask whether FSR is active. An FSR request for an SDR game
+runs as SGSR, and both showed it as off.
+
+---
+diff --git a/src/main.hpp b/src/main.hpp
+--- a/src/main.hpp
++++ b/src/main.hpp
+@@ -70,6 +70,12 @@
+     if ( eFilter != GamescopeUpscaleFilter::SGSR || SgsrSupportsInput( eColorspace, bYcbcr ) )
+         return eFilter;
+     return bYcbcr ? GamescopeUpscaleFilter::LINEAR : GamescopeUpscaleFilter::FSR;
++}
++
++static constexpr bool ServesFSRRequest( GamescopeUpscaleFilter eActive, GamescopeUpscaleFilter eWanted )
++{
++    return eActive == GamescopeUpscaleFilter::FSR ||
++           ( eActive == GamescopeUpscaleFilter::SGSR && eWanted == GamescopeUpscaleFilter::FSR );
+ }
+ 
+ static constexpr bool DoesHardwareSupportUpscaleFilter( GamescopeUpscaleFilter eFilter )
+diff --git a/src/mangoapp.cpp b/src/mangoapp.cpp
+--- a/src/mangoapp.cpp
++++ b/src/mangoapp.cpp
+@@ -225,7 +225,7 @@
+     msg.visible_frametime_ns = visible_frametime;
+     msg.app_frametime_ns = app_frametime_ns;
+     msg.latency_ns = latency_ns;
+-    msg.fsrUpscale = snapshot.eActiveUpscaler == GamescopeUpscaleFilter::FSR;
++    msg.fsrUpscale = ServesFSRRequest( snapshot.eActiveUpscaler, snapshot.eWantedUpscaler );
+     msg.upscaler = uint8_t( snapshot.eActiveUpscaler );
+     msg.wantedUpscaler = uint8_t( snapshot.eWantedUpscaler );
+     msg.fsrSharpness = snapshot.uFSRSharpness;
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -11370,7 +11370,7 @@
+ 			flush_root = true;
+ 		}
+ 
+-		if ( const bool bFSRActive = g_eActiveUpscaler == GamescopeUpscaleFilter::FSR; bFSRActive != g_bWasFSRActive )
++		if ( const bool bFSRActive = ServesFSRRequest( g_eActiveUpscaler, g_eWantedUpscaler ); bFSRActive != g_bWasFSRActive )
+ 		{
+ 			uint32_t active = bFSRActive ? 1 : 0;
+ 			XChangeProperty( root_ctx->dpy, root_ctx->root, root_ctx->atoms.gamescopeFSRFeedback, XA_CARDINAL, 32, PropModeReplace,

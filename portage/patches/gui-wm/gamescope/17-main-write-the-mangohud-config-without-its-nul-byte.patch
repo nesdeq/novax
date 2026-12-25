@@ -1,0 +1,17 @@
+Subject: [PATCH] main: write the default MangoHud config without its NUL byte
+
+MangoHud reads the byte as part of the option's name.
+
+---
+diff --git a/src/main.cpp b/src/main.cpp
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -680,7 +680,7 @@
+ 			if ( steamMode )
+ 			{
+ 				const char szDefaultConfig[] = "no_display";
+-				fwrite( szDefaultConfig, 1, sizeof( szDefaultConfig ), pMangoConfigFile );
++				fwrite( szDefaultConfig, 1, sizeof( szDefaultConfig ) - 1, pMangoConfigFile );
+ 			}
+ 			fclose( pMangoConfigFile );
+ 		}

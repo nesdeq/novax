@@ -1,0 +1,21 @@
+Subject: [PATCH] DRMBackend: keep GAMESCOPE_FAKE_OUTPUT_MM to the internal screen
+
+Steam derives its scale from the size of the display. The fake size describes
+the panel, so an external display keeps the size from its EDID.
+
+---
+diff --git a/src/Backends/DRMBackend.cpp b/src/Backends/DRMBackend.cpp
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -1639,8 +1639,9 @@
+ 	// Don't allow rollback of mode_id after connector change
+ 	drm->current.mode_id = drm->pending.mode_id;
+ 
+-	int physW = 0, physH = 0;
+-	get_wl_output_phys_mm( (int) best->GetModeConnector()->mmWidth, (int) best->GetModeConnector()->mmHeight, &physW, &physH );
++	int physW = (int) best->GetModeConnector()->mmWidth, physH = (int) best->GetModeConnector()->mmHeight;
++	if ( best->GetScreenType() == gamescope::GAMESCOPE_SCREEN_TYPE_INTERNAL )
++		get_wl_output_phys_mm( physW, physH, &physW, &physH );
+ 	const struct wlserver_output_info wlserver_output_info = {
+ 		.description = description,
+ 		.phys_width = physW,

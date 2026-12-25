@@ -1,0 +1,19 @@
+Subject: [PATCH] gpu_fdinfo: start over when the GPU time falls
+
+The GPU time is the sum over the clients of one process. It falls when a
+client closes or another game is measured. The unsigned difference then
+wrapped and the overlay showed 100 % load once.
+---
+diff --git a/src/gpu_fdinfo.cpp b/src/gpu_fdinfo.cpp
+--- a/src/gpu_fdinfo.cpp
++++ b/src/gpu_fdinfo.cpp
+@@ -428,7 +428,8 @@
+     uint64_t now = os_time_get_nano();
+     uint64_t gpu_time_now = get_gpu_time();
+ 
+-    if (previous_time == 0) {
++    // The sum falls when a client closes or another process is measured
++    if (previous_time == 0 || gpu_time_now < previous_gpu_time) {
+         previous_gpu_time = gpu_time_now;
+         previous_time = now;
+ 

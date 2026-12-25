@@ -1,0 +1,31 @@
+Subject: [PATCH] mangoapp: ask X for the focused app only for a rendered frame
+
+gamescope sends a message for each frame of a game, also while the overlay
+is hidden. Each one cost a round trip to Xwayland, whose answer only a
+visible overlay uses.
+---
+diff --git a/src/app/main.cpp b/src/app/main.cpp
+--- a/src/app/main.cpp
++++ b/src/app/main.cpp
+@@ -218,11 +218,6 @@
+                         else
+                         HUDElements.g_fsrSharpness = real_params->fsr_steam_sharpness - mangoapp_v1->fsrSharpness;
+                     }
+-                    if (!real_params->enabled[OVERLAY_PARAM_ENABLED_mangoapp_steam]){
+-                        steam_focused = get_prop("GAMESCOPE_FOCUSED_APP_GFX") == 769;
+-                    } else {
+-                        steam_focused = false;
+-                    }
+ 
+                     if (msg_size > offsetof(mangoapp_msg_v1, latency_ns))
+                         gamescope_frametime(mangoapp_v1->app_frametime_ns, mangoapp_v1->latency_ns);
+@@ -233,6 +228,9 @@
+ 
+                     if (should_new_frame)
+                     {
++                        // Asking X costs a round trip and only a rendered frame needs the answer
++                        steam_focused = !real_params->enabled[OVERLAY_PARAM_ENABLED_mangoapp_steam] &&
++                                        get_prop("GAMESCOPE_FOCUSED_APP_GFX") == 769;
+                         {
+                             std::unique_lock<std::mutex> lk(mangoapp_m);
+                             new_frame = true;
