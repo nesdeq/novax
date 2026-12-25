@@ -1,0 +1,176 @@
+Subject: [PATCH] Windows: Raise guard page exceptions for the program, not for FEX
+
+FEX counted guard pages as executable and readable. Its own read of the
+code then took the exception that belongs to the program: executing from
+a guard page crashed 64-bit programs and hung 32-bit ones.
+
+Count them as neither. A fetch that a guard page refuses removes the
+guard and raises STATUS_GUARD_PAGE_VIOLATION at the instruction.
+
+---
+diff --git a/Source/Windows/ARM64EC/Module.cpp b/Source/Windows/ARM64EC/Module.cpp
+--- a/Source/Windows/ARM64EC/Module.cpp
++++ b/Source/Windows/ARM64EC/Module.cpp
+@@ -590,13 +590,16 @@
+ // Returns if the guest should be resumed from the current thread state.
+ static void SynchronousExceptionHandler(FEXCore::Context::Context* CTX, FEXCore::Core::CpuStateFrame* Frame) {
+   // Coming in to this function, the guest state is synchronized and the host thread is in a safe location.
++  using enum FEX::Windows::InvalidationTracker::UntrackedExecuteResult;
+   auto Thread = Frame->Thread;
+-
+-  if (auto Address = FEX::Windows::GetFetchFaultAddress(Frame->SynchronousFaultData, Frame->State.rip)) {
++  auto Fetch = Refused;
++
++  if (auto Address = FEX::Windows::GetFetchFaultAddress(Frame->SynchronousFaultData, Frame->State.rip); Address && InvalidationTracker) {
+     // Invalidation can free memory, don't let that call back into the notification handlers.
+     ScopedCallbackDisable guard;
+     std::scoped_lock Lock(ThreadCreationMutex);
+-    if (InvalidationTracker && InvalidationTracker->HandleUntrackedExecute(*Address)) {
++    Fetch = InvalidationTracker->HandleUntrackedExecute(*Address);
++    if (Fetch == Tracked) {
+       Frame->SynchronousFaultData.FaultToTopAndGeneratedException = false;
+       return;
+     }
+@@ -608,6 +611,9 @@
+ 
+   auto Context = StoreStateToPackedECContext(Thread, static_cast<uint32_t>(FPCR), static_cast<uint32_t>(FPSR));
+   EXCEPTION_RECORD Record = FEX::Windows::ReconstructExceptionRecordFromSynchronousFault(Thread->CurrentFrame->SynchronousFaultData);
++  if (Fetch == GuardPage) {
++    Record.ExceptionCode = STATUS_GUARD_PAGE_VIOLATION;
++  }
+ 
+   RaiseException(Thread, Record, Context);
+   ERROR_AND_DIE_FMT("This should always noreturn");
+diff --git a/Source/Windows/Common/InvalidationTracker.cpp b/Source/Windows/Common/InvalidationTracker.cpp
+--- a/Source/Windows/Common/InvalidationTracker.cpp
++++ b/Source/Windows/Common/InvalidationTracker.cpp
+@@ -30,12 +30,14 @@
+   }
+ }
+ 
++// Guard pages count as neither: FEX reading one would take the exception meant for the guest. HandleUntrackedExecute raises it.
+ static bool ProtHasExec(ULONG Prot) {
+-  return (Prot & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
++  return !(Prot & PAGE_GUARD) && (Prot & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) != 0;
+ }
+ 
+ static bool ProtIsReadable(ULONG Prot) {
+-  return (Prot & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
++  return !(Prot & PAGE_GUARD) &&
++         (Prot & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
+                   PAGE_EXECUTE_WRITECOPY)) != 0;
+ }
+ 
+@@ -84,24 +86,33 @@
+   }
+ }
+ 
+-bool InvalidationTracker::HandleUntrackedExecute(uint64_t Address) {
++InvalidationTracker::UntrackedExecuteResult InvalidationTracker::HandleUntrackedExecute(uint64_t Address) {
+   MEMORY_BASIC_INFORMATION Info;
+   if (NtQueryVirtualMemory(NtCurrentProcess(), reinterpret_cast<void*>(Address), MemoryBasicInformation, &Info, sizeof(Info), nullptr)) {
+-    return false;
+-  }
+-
+-  if (Info.State != MEM_COMMIT || (Info.Protect & (PAGE_GUARD | PAGE_NOACCESS))) {
+-    return false;
++    return UntrackedExecuteResult::Refused;
++  }
++
++  if (Info.State != MEM_COMMIT || (Info.Protect & PAGE_NOACCESS)) {
++    return UntrackedExecuteResult::Refused;
+   }
+ 
+   // DEPDisabled only changes with the caller's lock held.
+-  if (!ProtHasExec(Info.Protect) && !(DEPDisabled && ProtIsReadable(Info.Protect))) {
+-    return false;
++  const ULONG Prot = Info.Protect & ~PAGE_GUARD;
++  if (!ProtHasExec(Prot) && !(DEPDisabled && ProtIsReadable(Prot))) {
++    return UntrackedExecuteResult::Refused;
++  }
++
++  if (Info.Protect & PAGE_GUARD) {
++    void* TmpAddress = reinterpret_cast<void*>(Address);
++    SIZE_T TmpSize = 1;
++    ULONG TmpProt;
++    NtProtectVirtualMemory(NtCurrentProcess(), &TmpAddress, &TmpSize, Prot, &TmpProt);
++    return UntrackedExecuteResult::GuardPage;
+   }
+ 
+   // This also drops the block that raised the fault.
+   HandleMemoryProtectionNotification(reinterpret_cast<uint64_t>(Info.BaseAddress), Info.RegionSize, Info.Protect);
+-  return true;
++  return UntrackedExecuteResult::Tracked;
+ }
+ 
+ void InvalidationTracker::HandleProcessExecuteFlagsChange(ULONG Flags) {
+@@ -382,13 +393,8 @@
+       }
+       void* TmpAddress = reinterpret_cast<void*>(Address);
+       SIZE_T TmpSize = static_cast<SIZE_T>(std::min(End, Address + Query.Size) - Address);
+-      const ULONG NewProt = ForWriteLocked ? GetUntrapProt(Address) : GetTrapProt(Address);
+-      ULONG TmpProt = 0;
+-      NtProtectVirtualMemory(NtCurrentProcess(), &TmpAddress, &TmpSize, NewProt, &TmpProt);
+-      if (TmpProt & PAGE_GUARD) {
+-        // Keep the guard, so the page's first access still raises the guest's guard page exception.
+-        NtProtectVirtualMemory(NtCurrentProcess(), &TmpAddress, &TmpSize, NewProt | PAGE_GUARD, &TmpProt);
+-      }
++      ULONG TmpProt;
++      NtProtectVirtualMemory(NtCurrentProcess(), &TmpAddress, &TmpSize, ForWriteLocked ? GetUntrapProt(Address) : GetTrapProt(Address), &TmpProt);
+     } else if (!Query.Size) {
+       // No more regions past `Address` in the interval list
+       break;
+diff --git a/Source/Windows/Common/InvalidationTracker.h b/Source/Windows/Common/InvalidationTracker.h
+--- a/Source/Windows/Common/InvalidationTracker.h
++++ b/Source/Windows/Common/InvalidationTracker.h
+@@ -24,11 +24,15 @@
+ public:
+   InvalidationTracker(FEXCore::Context::Context& CTX, const std::unordered_map<DWORD, FEXCore::Core::InternalThreadState*>& Threads);
+   void HandleMemoryProtectionNotification(uint64_t Address, uint64_t Size, ULONG Prot);
+-  // Called when fetching guest code from `Address` was refused. Returns true if the OS considers it executable, in which case it
+-  // is now tracked and execution should be retried. Not every mapping or protection change is notified, so the tracked intervals
+-  // can be missing executable memory.
++  enum class UntrackedExecuteResult {
++    Refused,   // Not executable for the OS either
++    Tracked,   // Executable and now tracked, execution should be retried
++    GuardPage, // Executable without the guard, which this access has removed
++  };
++  // Called when fetching guest code from `Address` was refused. Not every mapping or protection change is notified, so the tracked
++  // intervals can be missing executable memory.
+   // NOTE: The caller must hold the lock held across memory notifications, and cannot hold the code invalidation mutex.
+-  bool HandleUntrackedExecute(uint64_t Address);
++  UntrackedExecuteResult HandleUntrackedExecute(uint64_t Address);
+ 
+   void HandleProcessExecuteFlagsChange(ULONG Flags);
+   void HandleImageMap(std::string_view Name, uint64_t Address);
+diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -532,11 +532,14 @@
+ 
+ // Returns if the guest should be resumed from the current thread state.
+ static void SynchronousExceptionHandler(FEXCore::Context::Context* CTX, FEXCore::Core::CpuStateFrame* Frame) {
++  using enum FEX::Windows::InvalidationTracker::UntrackedExecuteResult;
+   auto Thread = Frame->Thread;
+-
+-  if (auto Address = FEX::Windows::GetFetchFaultAddress(Frame->SynchronousFaultData, Frame->State.rip)) {
++  auto Fetch = Refused;
++
++  if (auto Address = FEX::Windows::GetFetchFaultAddress(Frame->SynchronousFaultData, Frame->State.rip); Address && InvalidationTracker) {
+     std::scoped_lock Lock(ThreadCreationMutex);
+-    if (InvalidationTracker && InvalidationTracker->HandleUntrackedExecute(*Address)) {
++    Fetch = InvalidationTracker->HandleUntrackedExecute(*Address);
++    if (Fetch == Tracked) {
+       Frame->SynchronousFaultData.FaultToTopAndGeneratedException = false;
+       return;
+     }
+@@ -550,6 +553,9 @@
+   Context::StoreWowContextFromState(WowContext);
+ 
+   EXCEPTION_RECORD Record = FEX::Windows::ReconstructExceptionRecordFromSynchronousFault(Frame->SynchronousFaultData);
++  if (Fetch == GuardPage) {
++    Record.ExceptionCode = STATUS_GUARD_PAGE_VIOLATION;
++  }
+ 
+   // wow64.dll will handle adjusting PC in the dispatched context after a breakpoint
+   RaiseException(Thread, &Record, WowContext, Frame->SynchronousFaultData);

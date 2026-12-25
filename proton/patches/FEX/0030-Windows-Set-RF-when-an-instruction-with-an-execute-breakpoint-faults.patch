@@ -1,0 +1,114 @@
+Subject: [PATCH] Windows: Set RF when an instruction with an execute breakpoint faults
+
+x86 sets RF in the context of a fault, so the instruction does not hit
+its breakpoint again after the handler has fixed the cause. FEX left RF
+clear and reported the breakpoint twice.
+
+On ARM64EC the handler itself runs with RF clear. A block that is
+compiled to resume past a breakpoint does not check for suspends: the
+saved context has no place for that state, so the breakpoint hit again.
+
+---
+diff --git a/FEXCore/Source/Interface/Core/JIT/JIT.cpp b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -802,6 +802,11 @@
+   }
+ 
+ #ifdef _WIN32
++  if (ThreadState->CurrentFrame->State.flags[X86State::RFLAG_TF_RAW_LOC] & Core::CPUState::TF_RESUME) {
++    // The saved context would lose TF_RESUME, the next block takes the suspend.
++    return;
++  }
++
+   ldr(TMP2.W(), STATE_PTR(CpuStateFrame, SuspendDoorbell));
+   auto& Thunk = SuspendThunks.emplace_back(SuspendThunk {.GuestEntryOffset = DebugData->GuestOpcodes.back().GuestEntryOffset});
+   cbnz_OrRestart(ARMEmitter::Size::i32Bit, TMP2, &Thunk.Label);
+diff --git a/Source/Windows/ARM64EC/Module.cpp b/Source/Windows/ARM64EC/Module.cpp
+--- a/Source/Windows/ARM64EC/Module.cpp
++++ b/Source/Windows/ARM64EC/Module.cpp
+@@ -580,6 +580,7 @@
+   LogMan::Msg::DFmt("Reconstructing context");
+   if (!IsDispatcherAddress(HostContext.Pc)) {
+     ReconstructThreadState(Thread, HostContext);
++    FEX::Windows::SetResumeFlagForFault(CTX.get(), Thread);
+   }
+   auto GuestContext = StoreStateToPackedECContext(Thread, HostContext.Fpcr, HostContext.Fpsr);
+   LogMan::Msg::DFmt("pc: {:X} rip: {:X}", HostContext.Pc, GuestContext.Pc);
+@@ -603,6 +604,10 @@
+       Frame->SynchronousFaultData.FaultToTopAndGeneratedException = false;
+       return;
+     }
++  }
++
++  if (Frame->SynchronousFaultData.Signal != FEXCore::Core::FAULT_SIGTRAP) {
++    FEX::Windows::SetResumeFlagForFault(CTX, Thread);
+   }
+ 
+   uint64_t FPCR, FPSR;
+@@ -1093,14 +1098,15 @@
+     return FALSE;
+   }
+ 
+-  const auto& State = Thread->CurrentFrame->State;
++  auto& State = Thread->CurrentFrame->State;
+   Context->Dr0 = State.Dr[0];
+   Context->Dr1 = State.Dr[1];
+   Context->Dr2 = State.Dr[2];
+   Context->Dr3 = State.Dr[3];
+   Context->Dr6 = State.Dr6;
+   Context->Dr7 = State.Dr7;
+-  if ((Context->ContextFlags & CONTEXT_CONTROL) == CONTEXT_CONTROL && State.flags[FEXCore::X86State::RFLAG_RF_LOC]) {
++  // The handler runs with RF clear, only the context carries it.
++  if ((Context->ContextFlags & CONTEXT_CONTROL) == CONTEXT_CONTROL && std::exchange(State.flags[FEXCore::X86State::RFLAG_RF_LOC], 0)) {
+     Context->EFlags |= 1U << FEXCore::X86State::RFLAG_RF_LOC;
+   }
+   return TRUE;
+diff --git a/Source/Windows/Common/Exception.h b/Source/Windows/Common/Exception.h
+--- a/Source/Windows/Common/Exception.h
++++ b/Source/Windows/Common/Exception.h
+@@ -5,6 +5,7 @@
+ #include <windef.h>
+ #include <winternl.h>
+ 
++#include <FEXCore/Core/Context.h>
+ #include <FEXCore/Utils/LogManager.h>
+ #include <FEXCore/Debug/InternalThreadState.h>
+ 
+@@ -46,6 +47,14 @@
+     return std::nullopt;
+   }
+   return Fault.FaultAddress;
++}
++
++// x86 sets RF for a fault, so an instruction resumed past its execute breakpoint doesn't hit it again after the handler.
++static inline void SetResumeFlagForFault(FEXCore::Context::Context* CTX, FEXCore::Core::InternalThreadState* Thread) {
++  auto& State = Thread->CurrentFrame->State;
++  if (CTX->IsCurrentBlockSingleInst(Thread) && State.ExecuteBreakpointsAt(State.rip)) {
++    State.flags[FEXCore::X86State::RFLAG_RF_LOC] = 1;
++  }
+ }
+ 
+ template<typename TReg>
+diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -464,6 +464,7 @@
+ WOW64_CONTEXT* ReconstructWowContext(CONTEXT* Context) {
+   if (!IsDispatcherAddress(Context->Pc)) {
+     ReconstructThreadState(Context);
++    FEX::Windows::SetResumeFlagForFault(CTX.get(), GetTLS().ThreadState());
+   }
+ 
+   WOW64_CONTEXT* WowContext = GetWow64Context();
+@@ -543,6 +544,10 @@
+       Frame->SynchronousFaultData.FaultToTopAndGeneratedException = false;
+       return;
+     }
++  }
++
++  if (Frame->SynchronousFaultData.Signal != FEXCore::Core::FAULT_SIGTRAP) {
++    FEX::Windows::SetResumeFlagForFault(CTX, Thread);
+   }
+ 
+   WOW64_CONTEXT* WowContext = GetWow64Context();

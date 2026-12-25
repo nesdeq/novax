@@ -1,0 +1,37 @@
+Subject: [PATCH] WOW64: Apply cross-process work right after a system call
+
+A system call that writes into translated code queues the invalidation
+while it runs. FEX applied the queue only before the next call, so the
+program ran the old code when the call had returned.
+
+---
+diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -625,6 +625,7 @@
+       Context::FlushThreadStateContext();
+       Context::UnlockJITContext();
+       ReturnRAX = static_cast<uint32_t>(WineUnixCall(StackArgs->Handle, StackArgs->ID, ULongToPtr(StackArgs->Args)));
++      Wow64ProcessPendingCrossProcessItems();
+       Context::LockJITContext();
+       Frame->State.gregs[FEXCore::X86State::REG_RAX] = ReturnRAX;
+     } else if (Frame->State.rip == static_cast<uint32_t>(reinterpret_cast<uintptr_t>(BridgeInstrs::Syscall))) {
+@@ -635,8 +636,9 @@
+ 
+       Context::FlushThreadStateContext();
+       Context::UnlockJITContext();
++      ReturnRAX = static_cast<uint32_t>(Wow64SystemServiceEx(static_cast<UINT>(EntryRAX), reinterpret_cast<UINT*>(ReturnRSP + 4)));
++      // The call itself can have queued an item, for code it wrote to.
+       Wow64ProcessPendingCrossProcessItems();
+-      ReturnRAX = static_cast<uint32_t>(Wow64SystemServiceEx(static_cast<UINT>(EntryRAX), reinterpret_cast<UINT*>(ReturnRSP + 4)));
+       Context::LockJITContext();
+       Frame->State.gregs[FEXCore::X86State::REG_RAX] = ReturnRAX;
+     }
+@@ -982,6 +984,7 @@
+   // An exception raised while compiling unwinds to here without leaving PreCompile.
+   GetFrontendThreadData(TLS.ThreadState())->InPreCompile = false;
+ 
++  Wow64ProcessPendingCrossProcessItems();
+   Context::LockJITContext();
+   CTX->ExecuteThread(TLS.ThreadState());
+   Context::UnlockJITContext();

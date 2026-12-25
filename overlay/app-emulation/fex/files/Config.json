@@ -1,6 +1,7 @@
 {
   "Config": {
     "RootFS": "/usr/share/guestos/fex-mesa",
+    "StrictInProcessSplitLocks": "1",
     "X87ReducedPrecision": "1"
   }
 }

@@ -1,0 +1,195 @@
+Subject: [PATCH] ntdll: Let every system call write into translated code
+
+The emulator write-protects the pages it has translated code from. Only
+writes that faulted on the unix side of an ARM64EC process made them
+writable again. A call that checks its buffer first, such as
+NtReadVirtualMemory or recv, failed with an access violation, and so did
+every such call of a 32-bit program.
+
+Do the same in check_write_access and for wow64 processes. An ARM64EC
+process also ran on in the old translation after the call: make it leave
+the emulated code at the next block, and apply the queued work when a
+system call callback ends.
+
+---
+diff --git a/dlls/ntdll/signal_arm64ec.c b/dlls/ntdll/signal_arm64ec.c
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -96,6 +96,8 @@
+     return TRUE;
+ }
+ 
++void WINAPI ProcessPendingCrossProcessEmulatorWork(void);
++
+ static inline void leave_syscall_callback(void)
+ {
+     CHPE_V2_CPU_AREA_INFO *cpu_area = get_arm64ec_cpu_area();
+@@ -105,6 +107,7 @@
+ 
+     if (!cpu_area->InSimulation && cpu_area->SuspendDoorbell && *cpu_area->SuspendDoorbell)
+     {
++        ProcessPendingCrossProcessEmulatorWork();  /* NtContinue takes back the request to apply it */
+         RtlCaptureContext( &ctx );
+         if (*cpu_area->SuspendDoorbell) NtContinue( &ctx, FALSE );
+     }
+diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
+--- a/dlls/ntdll/unix/signal_arm64.c
++++ b/dlls/ntdll/unix/signal_arm64.c
+@@ -373,6 +373,22 @@
+     if (!status && (context->ContextFlags & CONTEXT_INTEGER) == CONTEXT_INTEGER)
+         frame->restore_flags |= CONTEXT_INTEGER;
+     return status;
++}
++
++
++/***********************************************************************
++ *           signal_leave_emulated_code
++ *
++ * Make the thread leave the emulated code at its next block, as for a suspend, so that
++ * the emulator applies its cross-process work before the thread runs on.
++ */
++void signal_leave_emulated_code(void)
++{
++    CHPE_V2_CPU_AREA_INFO *cpu_area = NtCurrentTeb()->ChpeV2CpuAreaInfo;
++
++    if (!cpu_area || !cpu_area->SuspendDoorbell) return;
++    arm64_thread_data()->suspend_pending = TRUE;
++    *cpu_area->SuspendDoorbell = -1;
+ }
+ 
+ 
+diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -359,6 +359,7 @@
+ extern void __wine_syscall_dispatcher_return(void);
+ extern void __wine_unix_call_dispatcher(void);
+ extern NTSTATUS signal_set_full_context( CONTEXT *context );
++extern void signal_leave_emulated_code(void);
+ extern NTSTATUS get_thread_wow64_context( HANDLE handle, void *ctx, ULONG size );
+ extern NTSTATUS set_thread_wow64_context( HANDLE handle, const void *ctx, ULONG size );
+ extern void fill_vm_counters( VM_COUNTERS_EX *pvmi, int unix_pid );
+diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
+--- a/dlls/ntdll/unix/virtual.c
++++ b/dlls/ntdll/unix/virtual.c
+@@ -5199,6 +5199,21 @@
+ 
+ 
+ /***********************************************************************
++ *           get_emulator_work_list
++ */
++static CROSS_PROCESS_WORK_LIST *get_emulator_work_list(void)
++{
++#ifdef _WIN64
++    CHPEV2_PROCESS_INFO *info = peb->ChpeV2ProcessInfo;
++
++    if (is_arm64ec()) return info ? (CROSS_PROCESS_WORK_LIST *)info->CrossProcessWorkList : NULL;
++    if (is_wow64()) return (CROSS_PROCESS_WORK_LIST *)((WOW64INFO *)(wow_peb + 1))->CrossProcessWorkList;
++#endif
++    return NULL;
++}
++
++
++/***********************************************************************
+  *           queue_emulated_code_write
+  *
+  * Tell the emulator that a system call wrote into a page it may have translated, the
+@@ -5206,14 +5221,10 @@
+  * time the emulator processes its cross-process work. When no entry is free, ask for
+  * a full flush instead, so the write is never lost.
+  */
+-static void queue_emulated_code_write( void *addr, SIZE_T size )
+-{
+-    CHPEV2_PROCESS_INFO *info = peb->ChpeV2ProcessInfo;
+-    CROSS_PROCESS_WORK_LIST *list;
++static void queue_emulated_code_write( CROSS_PROCESS_WORK_LIST *list, void *addr, SIZE_T size )
++{
+     CROSS_PROCESS_WORK_ENTRY *entry;
+     CROSS_PROCESS_WORK_HDR prev, new;
+-
+-    if (!info || !(list = (CROSS_PROCESS_WORK_LIST *)info->CrossProcessWorkList)) return;
+ 
+     do
+     {
+@@ -5247,37 +5258,48 @@
+ 
+ 
+ /***********************************************************************
++ *           allow_emulated_code_write
++ *
++ * The emulator write-protects RWX pages it has translated code from, so that it
++ * notices self-modifying code. On Windows a system call writing its output into
++ * such a page succeeds. Make the page writable again so the call completes, and
++ * report the write so the emulator drops its translations of the page.
++ * virtual_mutex must be held by caller.
++ */
++static BOOL allow_emulated_code_write( char *page )
++{
++    CROSS_PROCESS_WORK_LIST *list = get_emulator_work_list();
++    struct file_view *view;
++    BYTE vprot;
++
++    if (!list || !(view = find_view( page, host_page_size ))) return FALSE;
++    if (!is_view_valloc( view ) && !image_section_is_rwx( view, page )) return FALSE;
++
++    vprot = get_host_page_vprot( page );
++    if (!(vprot & VPROT_COMMITTED) || !(vprot & VPROT_EXEC) || !(vprot & VPROT_READ) ||
++        (vprot & (VPROT_WRITE | VPROT_WRITECOPY | VPROT_GUARD)))
++        return FALSE;
++
++    set_page_vprot_bits( page, host_page_size, VPROT_WRITE, 0 );
++    if (mprotect_range( page, host_page_size, 0, 0 )) return FALSE;
++    queue_emulated_code_write( list, page, host_page_size );
++#ifdef __aarch64__
++    if (is_arm64ec()) signal_leave_emulated_code();  /* wow64 applies the work after each call */
++#endif
++    return TRUE;
++}
++
++
++/***********************************************************************
+  *           virtual_handle_emulated_code_write
+- *
+- * An ARM64EC emulator write-protects RWX pages it has translated code from, so that
+- * it notices self-modifying code. On Windows a system call writing its output into
+- * such a page succeeds; here the unix side faults and the call would return
+- * STATUS_ACCESS_VIOLATION. Make the page writable again so the call completes, and
+- * report the write so the emulator drops its translations of the page.
+  */
+ BOOL virtual_handle_emulated_code_write( void *addr )
+ {
+-    char *page = ROUND_ADDR( addr, host_page_mask );
+-    struct file_view *view;
+-    BOOL ret = FALSE;
+-    BYTE vprot;
+-
+-    if (!is_arm64ec()) return FALSE;
++    BOOL ret;
+ 
+     mutex_lock( &virtual_mutex );  /* no need for signal masking inside signal handler */
+-    if ((view = find_view( page, host_page_size )) &&
+-        (is_view_valloc( view ) || image_section_is_rwx( view, page )))
+-    {
+-        vprot = get_host_page_vprot( page );
+-        if ((vprot & VPROT_COMMITTED) && (vprot & VPROT_EXEC) && (vprot & VPROT_READ) &&
+-            !(vprot & (VPROT_WRITE | VPROT_WRITECOPY | VPROT_GUARD)))
+-        {
+-            set_page_vprot_bits( page, host_page_size, VPROT_WRITE, 0 );
+-            ret = !mprotect_range( page, host_page_size, 0, 0 );
+-        }
+-    }
++    ret = allow_emulated_code_write( ROUND_ADDR( addr, host_page_mask ));
+     mutex_unlock( &virtual_mutex );
+-    if (ret) queue_emulated_code_write( page, host_page_size );
+     return ret;
+ }
+ 
+@@ -5348,7 +5370,7 @@
+     {
+         BYTE vprot = get_host_page_vprot( addr + i );
+         if (vprot & VPROT_WRITEWATCH) *has_write_watch = TRUE;
+-        if (!(get_unix_prot( vprot & ~VPROT_WRITEWATCH ) & PROT_WRITE))
++        if (!(get_unix_prot( vprot & ~VPROT_WRITEWATCH ) & PROT_WRITE) && !allow_emulated_code_write( addr + i ))
+             return STATUS_INVALID_USER_BUFFER;
+     }
+     if (*has_write_watch)

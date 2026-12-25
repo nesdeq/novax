@@ -1,0 +1,107 @@
+Subject: [PATCH] Windows: Defer suspends while a thread starts
+
+A thread that was suspended in its initialization kept
+ThreadCreationMutex, and every other thread that needed it waited for
+the resume.
+
+Give the thread a doorbell before it takes the mutex and pass a suspend
+on once its state exists. At exit, a 32-bit thread also takes the mutex
+with the JIT context locked, as everywhere else.
+
+---
+diff --git a/Source/Windows/ARM64EC/Module.cpp b/Source/Windows/ARM64EC/Module.cpp
+--- a/Source/Windows/ARM64EC/Module.cpp
++++ b/Source/Windows/ARM64EC/Module.cpp
+@@ -1166,9 +1166,14 @@
+ }
+ 
+ NTSTATUS ThreadInit() {
++  const auto CPUArea = GetCPUArea();
++
++  // ntdll defers suspends during this callback, but only for a thread with a doorbell.
++  ULONG InitDoorbell {};
++  CPUArea.Area->SuspendDoorbell = &InitDoorbell;
++
+   std::scoped_lock Lock(ThreadCreationMutex);
+   FEX::Windows::InitCRTThread();
+-  const auto CPUArea = GetCPUArea();
+ 
+   static constexpr size_t EmulatorStackSize = 0x40000;
+   const uint64_t EmulatorStack =
+@@ -1234,6 +1239,10 @@
+ 
+   CPUArea.ThreadState() = Thread;
+   CPUArea.Area->SuspendDoorbell = reinterpret_cast<ULONG*>(&Thread->CurrentFrame->SuspendDoorbell);
++  std::atomic_signal_fence(std::memory_order_seq_cst);
++  if (InitDoorbell) {
++    *CPUArea.Area->SuspendDoorbell = InitDoorbell;
++  }
+   return STATUS_SUCCESS;
+ }
+ 
+diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -126,6 +126,8 @@
+ 
+   FrontendThreadData(const TLS& TLS, FEX::Windows::ScopedHandle&& ThreadHandle)
+     : ThreadHandle {std::move(ThreadHandle)} {
++    // The thread is still starting, see BTCpuThreadInit.
++    CpuArea.InSimulation = TRUE;
+     CpuArea.SuspendDoorbell = reinterpret_cast<ULONG*>(&TLS.ThreadState()->CurrentFrame->SuspendDoorbell);
+     TLS.CpuArea() = &CpuArea;
+   }
+@@ -773,6 +775,7 @@
+   bool AllSuspended;
+   do {
+     fextl::vector<FEX::Windows::ScopedHandle> Handles;
++    Context::LockJITContext(Context::NeedStateSave::False);
+     {
+       std::scoped_lock Lock(ThreadCreationMutex);
+       for (auto& Thread : Threads) {
+@@ -782,6 +785,7 @@
+         }
+       }
+     }
++    Context::UnlockJITContext();
+ 
+     // A thread may need the mutex to get to where it can stop, so it can't be held while waiting for that.
+     AllSuspended = true;
+@@ -816,7 +820,14 @@
+ 
+ void BTCpuThreadInit() {
+   static constexpr size_t DefaultWow64CS {4};
+-  std::scoped_lock Lock(ThreadCreationMutex);
++  const auto TLS = GetTLS();
++
++  // Defer suspends while holding the mutex, before the thread has a doorbell of its own.
++  ULONG InitDoorbell {};
++  CHPE_V2_CPU_AREA_INFO InitCpuArea {.InSimulation = TRUE, .SuspendDoorbell = &InitDoorbell};
++  TLS.CpuArea() = &InitCpuArea;
++
++  std::unique_lock Lock(ThreadCreationMutex);
+   FEX::Windows::InitCRTThread();
+   auto* Thread = CTX->CreateThread();
+ 
+@@ -842,7 +853,6 @@
+ 
+   Frame->Pointers.SynchronousExceptionHandler = reinterpret_cast<uintptr_t>(&Exception::SynchronousExceptionHandler);
+ 
+-  const auto TLS = GetTLS();
+   TLS.ThreadState() = Thread;
+ 
+   auto ThreadTID = GetCurrentThreadId();
+@@ -852,6 +862,13 @@
+   if (StatAllocHandler) {
+     Thread->ThreadStats = StatAllocHandler->AllocateSlot(ThreadTID);
+   }
++  Lock.unlock();
++
++  std::atomic_signal_fence(std::memory_order_seq_cst);
++  if (InitDoorbell) {
++    *TLS.CpuArea()->SuspendDoorbell = InitDoorbell;
++  }
++  Context::UnlockJITContext();
+ }
+ 
+ void BTCpuThreadTerm(HANDLE Thread, LONG ExitCode) {

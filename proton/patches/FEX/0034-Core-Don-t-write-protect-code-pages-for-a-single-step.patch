@@ -1,0 +1,63 @@
+Subject: [PATCH] Core: Don't write-protect code pages for a single step
+
+A block for a single step runs once and is not cached, so a later write
+to its code needs no notice. The protection only made the program fault
+on each write to data on the same page.
+
+---
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -1129,7 +1129,7 @@
+   // Invalidate might take a unique lock on this, to guarantee that during invalidation no code gets compiled
+   auto lk = GuardSignalDeferringSection<std::shared_lock>(CodeInvalidationMutex, Thread);
+ 
+-  Thread->FrontendDecoder->SetupDecodeInstructionsAtEntry(Thread, GuestRIP, 1);
++  Thread->FrontendDecoder->SetupDecodeInstructionsAtEntry(Thread, GuestRIP, 1, false);
+   auto [CompiledCode, DebugData, StartAddr, Length, _] = CompileCode(Thread, GuestRIP, 1);
+   Frame->State.flags[X86State::RFLAG_TF_RAW_LOC] &= ~Core::CPUState::TF_RESUME;
+   auto CodePtr = CompiledCode.EntryPoints[GuestRIP];
+diff --git a/FEXCore/Source/Interface/Core/Frontend.cpp b/FEXCore/Source/Interface/Core/Frontend.cpp
+--- a/FEXCore/Source/Interface/Core/Frontend.cpp
++++ b/FEXCore/Source/Interface/Core/Frontend.cpp
+@@ -121,7 +121,7 @@
+ void Decoder::TrackCodePage(uint64_t Page) {
+   // Write-protect before the first read, so a write racing the decode faults and invalidates the block.
+   // A page that already holds code stays protected until an invalidation, which waits for this compile.
+-  if (BlockInfo.CodePages.insert(Page).second && !Thread->LookupCache->HasCodeInPage(Page)) {
++  if (BlockInfo.CodePages.insert(Page).second && ProtectPages && !Thread->LookupCache->HasCodeInPage(Page)) {
+     CTX->SyscallHandler->MarkGuestExecutableRange(Thread, Page, FEXCore::Utils::FEX_PAGE_SIZE);
+   }
+ }
+@@ -1777,8 +1777,9 @@
+   }
+ }
+ 
+-void Decoder::SetupDecodeInstructionsAtEntry(FEXCore::Core::InternalThreadState* Thread, uint64_t PC, uint64_t MaxInst) {
++void Decoder::SetupDecodeInstructionsAtEntry(FEXCore::Core::InternalThreadState* Thread, uint64_t PC, uint64_t MaxInst, bool ProtectPages) {
+   FEXCORE_PROFILE_SCOPED("DecodeInstructions");
++  this->ProtectPages = ProtectPages;
+   BlockInfo.TotalInstructionCount = 0;
+   BlockInfo.Blocks.clear();
+   VisitedBlocks.clear();
+diff --git a/FEXCore/Source/Interface/Core/Frontend.h b/FEXCore/Source/Interface/Core/Frontend.h
+--- a/FEXCore/Source/Interface/Core/Frontend.h
++++ b/FEXCore/Source/Interface/Core/Frontend.h
+@@ -64,7 +64,8 @@
+   Decoder(FEXCore::Core::InternalThreadState* Thread);
+   bool CheckIfCacheable(FEXCore::Core::InternalThreadState&, const uint8_t* InstStream, uint64_t PC, uint64_t MaxInst);
+ 
+-  void SetupDecodeInstructionsAtEntry(FEXCore::Core::InternalThreadState* Thread, uint64_t PC, uint64_t MaxInst);
++  // A block that runs only once needs no `ProtectPages`, it can't outlive a write to its code.
++  void SetupDecodeInstructionsAtEntry(FEXCore::Core::InternalThreadState* Thread, uint64_t PC, uint64_t MaxInst, bool ProtectPages = true);
+   void DecodeLoop(const uint8_t* InstStream, uint64_t GuestPause = 0);
+ 
+   const DecodedBlockInformation* GetDecodedBlockInfo() const {
+@@ -147,6 +148,7 @@
+   size_t DecodedSize {};
+   uint64_t TotalInstructions {};
+   uint64_t CurrentCodePage {};
++  bool ProtectPages {};
+   bool EntryBlock {};
+   bool FinalInstruction {};
+   uint64_t MaxInst {};

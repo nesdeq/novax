@@ -1,0 +1,93 @@
+Subject: [PATCH] winedmo: Free the media converter's buffer and each context once
+
+mediaconv_demuxer_open never freed its 8 MiB buffer and left a freed
+context behind on two error paths, which demuxer_create freed again. The
+check for its result compared before it assigned, so the error code was
+lost.
+
+Free the stream filters before the context, whose stream count the loop
+reads.
+
+---
+diff --git a/dlls/winedmo/unix_demuxer.c b/dlls/winedmo/unix_demuxer.c
+--- a/dlls/winedmo/unix_demuxer.c
++++ b/dlls/winedmo/unix_demuxer.c
+@@ -267,7 +267,7 @@
+ 
+     if ((ret = avformat_open_input( &demuxer->ctx, NULL, NULL, NULL )) < 0)
+         WARN( "Failed to open input, error %s.\n", debugstr_averr(ret) );
+-    if ((ret = mediaconv_demuxer_open( &demuxer->ctx, params->context ) < 0))
++    if ((ret = mediaconv_demuxer_open( &demuxer->ctx, params->context )) < 0)
+     {
+         ERR( "Failed to open input, error %s.\n", debugstr_averr(ret) );
+         goto failed;
+@@ -315,13 +315,13 @@
+     return STATUS_SUCCESS;
+ 
+ failed:
++    for (i = 0; demuxer->streams && i < demuxer->ctx->nb_streams; i++)
++        av_bsf_free( &demuxer->streams[i].filter );
+     if (demuxer->ctx)
+     {
+         avio_context_free( &demuxer->ctx->pb );
+         avformat_free_context( demuxer->ctx );
+     }
+-    for (i = 0; demuxer->streams && i < demuxer->ctx->nb_streams; i++)
+-        av_bsf_free( &demuxer->streams[i].filter );
+     free( demuxer->streams );
+     free( demuxer );
+ 
+@@ -338,10 +338,10 @@
+     TRACE( "demuxer %p\n", demuxer );
+ 
+     params->context = demuxer->stream_context;
++    for (i = 0; i < demuxer->ctx->nb_streams; i++)
++        av_bsf_free( &demuxer->streams[i].filter );
+     avio_context_free( &demuxer->ctx->pb );
+     avformat_free_context( demuxer->ctx );
+-    for (i = 0; i < demuxer->ctx->nb_streams; i++)
+-        av_bsf_free( &demuxer->streams[i].filter );
+     free( demuxer->streams );
+     free( demuxer );
+ 
+diff --git a/dlls/winedmo/unix_demuxer_mediaconv.c b/dlls/winedmo/unix_demuxer_mediaconv.c
+--- a/dlls/winedmo/unix_demuxer_mediaconv.c
++++ b/dlls/winedmo/unix_demuxer_mediaconv.c
+@@ -241,11 +241,11 @@
+         *ctx = NULL;
+     }
+ 
+-    if (!(buffer = calloc( 1, HASH_CHUNK_SIZE ))) return AVERROR(ENOMEM);
+-
+     if ((ret = unix_seek_callback( context, 0, SEEK_SET )) < 0) return ret;
+     if (!murmur3_128( context, stream_hasher_read, HASH_SEED, &stream_hash )) return AVERROR(EINVAL);
+     TRACE( "stream hash %s\n", debugstr_fozdb_hash( &stream_hash ) );
++
++    if (!(buffer = calloc( 1, HASH_CHUNK_SIZE ))) return AVERROR(ENOMEM);
+ 
+     pthread_mutex_lock( &fozdb_lock );
+ 
+@@ -285,6 +285,7 @@
+     }
+ 
+     pthread_mutex_unlock( &fozdb_lock );
++    free( buffer );
+ 
+     if (transcoded)
+     {
+@@ -297,6 +298,7 @@
+                                                NULL, mediaconv_demuxer_seek_callback )))
+         {
+             avformat_free_context( *ctx );
++            *ctx = NULL;
+             return AVERROR(ENOMEM);
+         }
+     }
+@@ -312,6 +314,7 @@
+         if ((ret = avio_open( &(*ctx)->pb, blank_path, AVIO_FLAG_READ )) < 0)
+         {
+             avformat_free_context( *ctx );
++            *ctx = NULL;
+             return ret;
+         }
+     }

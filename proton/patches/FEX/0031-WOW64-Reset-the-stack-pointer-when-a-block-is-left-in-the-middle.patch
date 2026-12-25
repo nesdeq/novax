@@ -1,0 +1,66 @@
+Subject: [PATCH] WOW64: Reset the stack pointer when a block is left in the middle
+
+A suspend and inline self-modifying code leave a block for the
+dispatcher with the block's spill slots still on the stack. Each time
+the thread lost that much of its stack.
+
+Continue at the stack pointer that the dispatcher saved on entry. A
+nested Simulate overwrites it, so keep it across system calls.
+
+---
+diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -490,6 +490,13 @@
+   return Result.has_value();
+ }
+ 
++// Leaves the interrupted block for the dispatcher, which reloads SRA from the thread state.
++void ReturnToDispatcher(CONTEXT* Context, bool SingleInst) {
++  Context->Pc = SignalDelegator->GetConfig().AbsoluteLoopTopAddressFillSRA;
++  Context->Sp = GetTLS().ThreadState()->CurrentFrame->ReturningStackLocation; // Drops the spill slots of the block
++  Context->X1 = SingleInst;                                                  // Set ENTRY_FILL_SRA_SINGLE_INST_REG
++}
++
+ bool HandleSuspendInterrupt(CONTEXT* Context) {
+   static constexpr uint32_t SuspendTrapMagic {0xD4395FC0}; // brk #0xCAFE
+   if (*reinterpret_cast<uint32_t*>(Context->Pc) != SuspendTrapMagic) {
+@@ -504,10 +511,7 @@
+   UnlockJITContext();
+   LockJITContext();
+ 
+-  // Adjust context to return to the dispatcher, reloading SRA from thread state
+-  const auto& Config = SignalDelegator->GetConfig();
+-  Context->Pc = Config.AbsoluteLoopTopAddressFillSRA;
+-  Context->X1 = 0; // Set ENTRY_FILL_SRA_SINGLE_INST_REG
++  ReturnToDispatcher(Context, false);
+   return true;
+ }
+ } // namespace Context
+@@ -638,11 +642,13 @@
+ 
+   void HandleSyscall(FEXCore::Core::CpuStateFrame* Frame) override {
+     const auto TLS = GetTLS();
+-    // Stash the the context pointer on the stack, as Simulate can be called from this syscall handler which would overwrite it
++    // Stash the context pointer and the dispatcher's stack, as Simulate can be called from this syscall handler which would overwrite them
+     CONTEXT* EntryContext = TLS.EntryContext();
++    const auto ReturningStackLocation = Frame->ReturningStackLocation;
+     // Call the syscall handler with unwind information pointing to Simulate as its caller
+     SEHFrameTrampoline1Args(reinterpret_cast<void*>(Frame), reinterpret_cast<void*>(&HandleSyscallImpl), EntryContext->Sp, EntryContext->Pc);
+     TLS.EntryContext() = EntryContext;
++    Frame->ReturningStackLocation = ReturningStackLocation;
+   }
+ 
+   std::optional<FEXCore::ExecutableFileSectionInfo> LookupExecutableFileSection(FEXCore::Core::InternalThreadState*, uint64_t Address) override {
+@@ -1003,10 +1009,7 @@
+           LogMan::Msg::DFmt("Handled inline self-modifying code: pc: {:X} rip: {:X} fault: {:X}", Context->Pc,
+                             Thread->CurrentFrame->State.rip, FaultAddress);
+ 
+-          // Adjust context to return to the dispatcher, reloading SRA from thread state
+-          const auto& Config = SignalDelegator->GetConfig();
+-          Context->Pc = Config.AbsoluteLoopTopAddressFillSRA;
+-          Context->X1 = 1; // Set ENTRY_FILL_SRA_SINGLE_INST_REG to force a single step
++          Context::ReturnToDispatcher(Context, true);
+         } else {
+           LogMan::Msg::DFmt("Handled self-modifying code: pc: {:X} fault: {:X}", Context->Pc, FaultAddress);
+         }
