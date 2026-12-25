@@ -4,6 +4,8 @@ games-util/game-device-udev-rules ~arm64
 gui-wm/gamescope **
 media-libs/glfw ~arm64
 media-libs/libdisplay-info ~arm64
+media-libs/libsdl2 **
+media-libs/libsdl3 ~arm64
 media-libs/mesa ~arm64
 sys-apps/zram-generator ~arm64
 sys-kernel/linux-firmware ~arm64

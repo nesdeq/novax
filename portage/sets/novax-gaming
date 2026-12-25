@@ -7,6 +7,9 @@ games-util/inputplumber
 games-util/mangohud
 games-util/steam-preload
 gui-wm/gamescope
+media-libs/libpulse
+media-libs/libsdl2
+media-libs/libsdl3
 media-libs/qcom-va-driver
 sys-apps/hexagonrpc
 sys-apps/steamos-manager
