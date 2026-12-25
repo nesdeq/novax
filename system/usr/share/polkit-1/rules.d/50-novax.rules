@@ -3,6 +3,7 @@ polkit.addRule(function (action, subject) {
     var helper = /^\/usr\/bin\/(steamos-(passwd|reset-tool)|steamos-polkit-helpers\/steamos-(format-device|trim-devices))$/;
     if (subject.user == "deck" &&
         (/^org\.freedesktop\.(hostname1|login1|NetworkManager|timedate1)\./.test(action.id) ||
+         /^org\.freedesktop\.udisks2\.filesystem-mount(-other-seat)?$/.test(action.id) ||
          (action.id == "org.freedesktop.policykit.exec" && helper.test(action.lookup("program"))))) {
         return polkit.Result.YES;
     }
