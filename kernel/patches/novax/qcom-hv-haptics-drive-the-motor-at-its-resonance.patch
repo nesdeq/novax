@@ -1,0 +1,31 @@
+Subject: [PATCH] input: qcom-hv-haptics: drive the motor at its resonance
+
+A linear motor only moves noticeably at its resonance frequency. For
+constant effects the driver turned off the tracking of that frequency,
+while the vendor's driver for this chip always turns it on, except for
+motors that have no resonance.
+
+Also sleep while the brake pattern plays, as the vendor's driver does.
+Waiting for it kept a core busy for up to 18 ms at the end of each effect.
+---
+diff --git a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-haptics.c
+--- a/drivers/input/misc/qcom-hv-haptics.c
++++ b/drivers/input/misc/qcom-hv-haptics.c
+@@ -2054,7 +2054,7 @@ static int haptics_wait_brake_complete(struct haptics_chip *chip)
+
+ 	/* poll HPWR_DISABLED to guarantee the brake pattern has been played completely */
+ 	do {
+-		udelay(delay_us);
++		usleep_range(delay_us, delay_us + 1);
+ 		rc = haptics_read(chip, chip->cfg_addr_base, HAP_CFG_HPWR_INTF_REG, &val, 1);
+ 		if (rc < 0) {
+ 			dev_err(chip->dev, "read HPWR_INTF failed, rc=%d\n", rc);
+@@ -2660,7 +2660,7 @@ static int haptics_load_constant_effect(struct haptics_chip *chip, u8 amplitude)
+ 	if (rc < 0)
+ 		goto unlock;
+
+-	rc = haptics_enable_autores(chip, false);
++	rc = haptics_enable_autores(chip, !chip->config.is_erm);
+
+ 	if (rc < 0)
+ 		goto unlock;

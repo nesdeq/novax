@@ -143,6 +143,7 @@ novax/1003-input-haptics-fix-rumble-bridge-atomic-sleep.patch  # Rumble slept wh
 novax/0566-clk-qcom-gcc-sm8550-let-the-pcie-gdscs-collapse-in-suspend.patch  # PCIe and memory save power during sleep
 novax/qcom-hv-haptics-arm-the-stop-timer-on-playback.patch  # A short effect never ended
 novax/qcom-hv-haptics-name-an-unknown-status.patch  # Compiler warning in 1000
+novax/qcom-hv-haptics-drive-the-motor-at-its-resonance.patch  # Constant vibration ignored the motor's resonance, unlike in the vendor's driver
 novax/aw88166-add-a-device-tree-match-table.patch  # Loads the driver of the speaker amplifiers
 novax/rsinput-rumble-through-the-pmic-haptics.patch  # Connects the gamepad with the vibration motor
 novax/0530-ASoC-qdsp6-release-AudioReach-graphs-across-system-suspend.patch  # An open sound stream kept the audio DSP awake during sleep
@@ -152,7 +153,9 @@ novax/phy-qcom-qmp-combo-attach-every-power-domain.patch  # A DisplayPort monito
 novax/driver-core-skip-sync-state-links-of-probed-consumers.patch  # The kernel asked itself for useless links and reported their refusal as errors
 novax/dwc3-qcom-check-for-l2-only-in-host-mode.patch  # False error at every USB suspend without a cable
 novax/soundwire-qcom-allow-unused-ports.patch  # False error about a port that the board does not use
+novax/qrtr-announce-services-after-the-hello.patch  # False error if the audio DSP says hello before the kernel does
 novax/qcom-battmgr-drop-the-power-reading.patch  # The battery reported 42 W at 1.5 W
+novax/panel-il97680a-keep-the-brightness-while-the-panel-is-off.patch  # Setting the brightness failed until the first picture
 novax/asoc-qcom-build-only-the-audioreach-drivers.patch  # The sound card's option also built the drivers for older chips
 novax/rust-allow-btf-with-lto.patch  # LAVD needs BTF, Android games need Rust Binder, and LTO excluded the combination
 novax/arm64-name-the-unused-atomic-parameters.patch  # Compiler warnings in 0505

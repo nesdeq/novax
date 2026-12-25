@@ -1,0 +1,35 @@
+Subject: [PATCH] net: qrtr: announce services after the hello
+
+If a remote processor says hello first, the name service answers before
+the own hello is out, and was refused with the same EAGAIN as for a
+message that the remote processor rejects. qrtr_hello_work() repeats the
+request once the hello is out, so only the latter is an error.
+---
+diff --git a/net/qrtr/af_qrtr.c b/net/qrtr/af_qrtr.c
+--- a/net/qrtr/af_qrtr.c
++++ b/net/qrtr/af_qrtr.c
+@@ -355,7 +355,7 @@ static int qrtr_node_enqueue(struct qrtr_node *node, struct sk_buff *skb,
+ 	if (!node->hello_sent && type != QRTR_TYPE_HELLO) {
+ 		mutex_unlock(&node->ep_lock);
+ 		kfree_skb(skb);
+-		return -EAGAIN;
++		return -ENOTCONN;
+ 	}
+ 	mutex_unlock(&node->ep_lock);
+
+diff --git a/net/qrtr/ns.c b/net/qrtr/ns.c
+--- a/net/qrtr/ns.c
++++ b/net/qrtr/ns.c
+@@ -231,7 +231,11 @@ static int announce_servers(struct sockaddr_qrtr *sq)
+ 			if (ret == -ENODEV)
+ 				continue;
+
+-			pr_err("failed to announce new service\n");
++			/* qrtr_hello_work() asks again once the own hello is out */
++			if (ret == -ENOTCONN)
++				return 0;
++
++			pr_err("failed to announce new service: %d\n", ret);
+ 			return ret;
+ 		}
+ 	}
