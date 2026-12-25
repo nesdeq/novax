@@ -1,0 +1,267 @@
+Subject: [PATCH] Windows: Don't hold the thread creation mutex while
+ suspending threads at exit
+
+SuspendAllThreads held ThreadCreationMutex while it suspended the other
+threads. In Proton NtSuspendThread waits until the thread has stopped,
+but a thread in a memory notification, in ThreadTerm or in a fault on
+write-protected code only stops after it got that mutex, so both waited
+for ever and the process never ended.
+
+Take the mutex only to collect the thread handles. A suspend can now
+arrive at any time, so on WOW64 defer it wherever the mutex is taken with
+the JIT context unlocked, and let the doorbell outlive the thread state.
+
+---
+diff --git a/Source/Windows/ARM64EC/Module.cpp b/Source/Windows/ARM64EC/Module.cpp
+index b351390..ccfffc5 100644
+--- a/Source/Windows/ARM64EC/Module.cpp
++++ b/Source/Windows/ARM64EC/Module.cpp
+@@ -7,6 +7,7 @@ $end_info$
+ */
+ 
+ #include <FEXCore/fextl/fmt.h>
++#include <FEXCore/fextl/vector.h>
+ #include <FEXCore/Core/X86Enums.h>
+ #include <FEXCore/Core/SignalDelegator.h>
+ #include <FEXCore/Core/Context.h>
+@@ -772,45 +773,38 @@ NTSTATUS ProcessInit() {
+ }
+ 
+ static void SuspendAllThreads() {
+-  // Pulse suspending with lock to ensure threads exit.
+   const auto CurrentThread = GetCurrentThreadId();
+-  while (true) {
+-    bool AllSuspended = true;
++  bool AllSuspended;
++  do {
++    fextl::vector<FEX::Windows::ScopedHandle> Handles;
+     {
+-      // Hold the thread creation mutex so none are created while we're suspending.
+       std::scoped_lock Lock(ThreadCreationMutex);
+       for (auto& Thread : Threads) {
+-        bool Self = Thread.first == CurrentThread;
+-        if (Self) {
+-          // Don't suspend self.
+-          continue;
+-        }
+-
+-        auto FrontendData = GetFrontendThreadData(Thread.second);
+-        ULONG SuspendCount {};
+-        RtlWow64SuspendThread(*FrontendData->ThreadHandle, &SuspendCount);
+-
+-        if (SuspendCount != 0) {
+-          // This will wait for the thread to be suspended. Only execute if we know the thread /should/ be suspended.
+-          // SuspendCount may saturate to max, but we don't care here.
+-          CONTEXT TmpContext;
+-          TmpContext.ContextFlags = CONTEXT_CONTROL;
+-          NtGetContextThread(*FrontendData->ThreadHandle, &TmpContext);
+-        } else {
+-          // Wasn't suspended.
+-          AllSuspended = false;
++        if (Thread.first != CurrentThread) {
++          Handles.emplace_back(
++            FEX::Windows::DupHandle(*GetFrontendThreadData(Thread.second)->ThreadHandle, THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT));
+         }
+       }
+     }
+ 
+-    if (AllSuspended) {
+-      // All threads suspended, free to continue.
+-      break;
+-    }
++    // A thread may need the mutex to get to where it can stop, so it can't be held while waiting for that.
++    AllSuspended = true;
++    for (auto& Handle : Handles) {
++      ULONG SuspendCount {};
++      if (RtlWow64SuspendThread(*Handle, &SuspendCount)) {
++        // Ended, or suspended as often as possible.
++        continue;
++      }
+ 
+-    // Wait a second to let threads catch up.
+-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+-  }
++      // This will wait for the thread to be suspended.
++      CONTEXT TmpContext;
++      TmpContext.ContextFlags = CONTEXT_CONTROL;
++      NtGetContextThread(*Handle, &TmpContext);
++
++      // A thread that was running may have created others.
++      AllSuspended &= SuspendCount != 0;
++    }
++  } while (!AllSuspended);
+ }
+ 
+ void ProcessTerm(HANDLE Handle, BOOL After, NTSTATUS Status) {
+@@ -1281,6 +1275,10 @@ NTSTATUS ThreadTerm(HANDLE Thread, LONG ExitCode) {
+   }
+   auto ThreadState = CPUArea.ThreadState();
+ 
++  // A suspend can still arrive while the thread ends, after its state is gone.
++  static ULONG EndedDoorbell;
++  CPUArea.Area->SuspendDoorbell = &EndedDoorbell;
++
+   delete GetFrontendThreadData(ThreadState);
+ 
+   // GDT and LDT are mirrored, only free one.
+diff --git a/Source/Windows/WOW64/Module.cpp b/Source/Windows/WOW64/Module.cpp
+index b2f5dc5..b2ded67 100644
+--- a/Source/Windows/WOW64/Module.cpp
++++ b/Source/Windows/WOW64/Module.cpp
+@@ -9,6 +9,7 @@ $end_info$
+ // Thanks to André Zwing, whose ideas from https://github.com/AndreRH/hangover this code is based upon
+ 
+ #include <FEXCore/fextl/fmt.h>
++#include <FEXCore/fextl/vector.h>
+ #include <FEXCore/Core/X86Enums.h>
+ #include <FEXCore/Core/SignalDelegator.h>
+ #include <FEXCore/Core/Context.h>
+@@ -235,6 +236,20 @@ void UnlockJITContext() {
+   }
+ }
+ 
++// Defers a suspend during a fault, which can also come from native code. The NtContinue that ends the fault or the JIT takes it.
++class ScopedSuspendDefer {
++public:
++  ScopedSuspendDefer()
++    : Prev(std::exchange(GetTLS().CpuArea()->InSimulation, TRUE)) {}
++
++  ~ScopedSuspendDefer() {
++    GetTLS().CpuArea()->InSimulation = Prev;
++  }
++
++private:
++  BOOLEAN Prev;
++};
++
+ void LoadStateFromWowContext(FEXCore::Core::InternalThreadState* Thread) {
+   auto& State = Thread->CurrentFrame->State;
+   WOW64_CONTEXT* Context = GetWow64Context();
+@@ -737,46 +752,38 @@ void BTCpuProcessInit() {
+ }
+ 
+ static void SuspendAllThreads() {
+-  // Pulse suspending with lock to ensure threads exit.
+-
+   const auto CurrentThread = GetCurrentThreadId();
+-  while (true) {
+-    bool AllSuspended = true;
++  bool AllSuspended;
++  do {
++    fextl::vector<FEX::Windows::ScopedHandle> Handles;
+     {
+-      // Hold the thread creation mutex so none are created while we're suspending.
+       std::scoped_lock Lock(ThreadCreationMutex);
+       for (auto& Thread : Threads) {
+-        bool Self = Thread.first == CurrentThread;
+-        if (Self) {
+-          // Don't suspend self.
+-          continue;
+-        }
+-
+-        auto FrontendData = GetFrontendThreadData(Thread.second);
+-        ULONG SuspendCount {};
+-        RtlWow64SuspendThread(*FrontendData->ThreadHandle, &SuspendCount);
+-
+-        if (SuspendCount != 0) {
+-          // This will wait for the thread to be suspended. Only execute if we know the thread /should/ be suspended.
+-          // SuspendCount may saturate to max, but we don't care here.
+-          CONTEXT TmpContext;
+-          TmpContext.ContextFlags = CONTEXT_CONTROL;
+-          NtGetContextThread(*FrontendData->ThreadHandle, &TmpContext);
+-        } else {
+-          // Wasn't suspended.
+-          AllSuspended = false;
++        if (Thread.first != CurrentThread) {
++          Handles.emplace_back(
++            FEX::Windows::DupHandle(*GetFrontendThreadData(Thread.second)->ThreadHandle, THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT));
+         }
+       }
+     }
+ 
+-    if (AllSuspended) {
+-      // All threads suspended, free to continue.
+-      break;
+-    }
++    // A thread may need the mutex to get to where it can stop, so it can't be held while waiting for that.
++    AllSuspended = true;
++    for (auto& Handle : Handles) {
++      ULONG SuspendCount {};
++      if (RtlWow64SuspendThread(*Handle, &SuspendCount)) {
++        // Ended, or suspended as often as possible.
++        continue;
++      }
+ 
+-    // Wait a second to let threads catch up.
+-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+-  }
++      // This will wait for the thread to be suspended.
++      CONTEXT TmpContext;
++      TmpContext.ContextFlags = CONTEXT_CONTROL;
++      NtGetContextThread(*Handle, &TmpContext);
++
++      // A thread that was running may have created others.
++      AllSuspended &= SuspendCount != 0;
++    }
++  } while (!AllSuspended);
+ }
+ 
+ void BTCpuProcessTerm(HANDLE Handle, BOOL After, ULONG Status) {
+@@ -859,22 +866,31 @@ void BTCpuThreadTerm(HANDLE Thread, LONG ExitCode) {
+     return;
+   }
+ 
++  // Defer suspends while holding the mutex.
++  Context::LockJITContext(Context::NeedStateSave::False);
++  bool Known;
+   {
+     std::scoped_lock Lock(ThreadCreationMutex);
+     auto it = Threads.find(ThreadTID);
+-    if (it == Threads.end()) {
+-      // Thread already terminated
+-      return;
+-    }
+-
+-    Threads.erase(it);
+-    if (StatAllocHandler) {
+-      StatAllocHandler->DeallocateSlot(TLS.ThreadState()->ThreadStats);
++    Known = it != Threads.end();
++    if (Known) {
++      Threads.erase(it);
++      if (StatAllocHandler) {
++        StatAllocHandler->DeallocateSlot(TLS.ThreadState()->ThreadStats);
++      }
+     }
+   }
++  if (!Known) {
++    // Thread already terminated
++    Context::UnlockJITContext();
++    return;
++  }
+   auto ThreadState = TLS.ThreadState();
+ 
+-  TLS.CpuArea() = nullptr;
++  // A suspend can still arrive while the thread ends, after its state is gone.
++  static ULONG EndedDoorbell;
++  static CHPE_V2_CPU_AREA_INFO EndedCpuArea {.InSimulation = TRUE, .SuspendDoorbell = &EndedDoorbell};
++  TLS.CpuArea() = &EndedCpuArea;
+   delete GetFrontendThreadData(ThreadState);
+ 
+   // GDT and LDT are mirrored, only free one.
+@@ -884,6 +900,8 @@ void BTCpuThreadTerm(HANDLE Thread, LONG ExitCode) {
+   CTX->DestroyThread(ThreadState);
+   if (Self) {
+     FEX::Windows::DeinitCRTThread();
++  } else {
++    Context::UnlockJITContext();
+   }
+ }
+ 
+@@ -963,6 +981,7 @@ bool BTCpuResetToConsistentStateImpl(EXCEPTION_POINTERS* Ptrs) {
+     }
+ 
+     if (Thread) {
++      Context::ScopedSuspendDefer Defer;
+       std::scoped_lock Lock(ThreadCreationMutex);
+       FEXCORE_PROFILE_INSTANT_INCREMENT(Thread, AccumulatedSMCCount, 1);
+       if (InvalidationTracker->HandleRWXAccessViolation(Thread, Context->Pc, FaultAddress)) {

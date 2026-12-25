@@ -1,0 +1,149 @@
+Subject: [PATCH] JIT: Check for suspends in loops that end with a conditional jump
+
+Only block entries and unconditional backward jumps checked for a
+pending suspend. A thread that spins on a lock with a conditional jump
+never got there, so suspending the owner of the lock first and then the
+spinning thread waited for ever.
+
+The check is at the head of the loop, where all guest state exists. At
+the jump, flags that only the jump needs can be optimized away.
+
+The trap of every check is behind the code of the block. Inline, the
+jump over it made tiny loops up to twice as slow.
+
+---
+diff --git a/FEXCore/Source/Interface/Core/JIT/JIT.cpp b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+index 57d4d51..fe97d67 100644
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -802,16 +802,22 @@ void Arm64JITCore::EmitSuspendInterruptCheck() {
+   }
+ 
+ #ifdef _WIN32
+-  static constexpr uint16_t SuspendMagic {0xCAFE};
+-
+   ldr(TMP2.W(), STATE_PTR(CpuStateFrame, SuspendDoorbell));
+-  ARMEmitter::ForwardLabel l_NoSuspend;
+-  (void)cbz(ARMEmitter::Size::i32Bit, TMP2, &l_NoSuspend);
+-  brk(SuspendMagic);
+-  (void)Bind(&l_NoSuspend);
++  auto& Thunk = SuspendThunks.emplace_back(SuspendThunk {.GuestEntryOffset = DebugData->GuestOpcodes.back().GuestEntryOffset});
++  cbnz_OrRestart(ARMEmitter::Size::i32Bit, TMP2, &Thunk.Label);
+ #endif
+ }
+ 
++void Arm64JITCore::EmitSuspendThunks() {
++  static constexpr uint16_t SuspendMagic {0xCAFE};
++
++  for (auto& Thunk : SuspendThunks) {
++    BindOrRestart(&Thunk.Label);
++    DebugData->GuestOpcodes.push_back({Thunk.GuestEntryOffset, GetCursorAddress<uint8_t*>() - CodeData.BlockBegin});
++    brk(SuspendMagic);
++  }
++}
++
+ void Arm64JITCore::EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool CheckTF) {
+   // Get the address of the JITCodeHeader and store in to the core state.
+   // Two instruction cost, each 1 cycle.
+@@ -836,6 +842,29 @@ void Arm64JITCore::EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool C
+   EmitSuspendInterruptCheck();
+ }
+ 
++void Arm64JITCore::FindConditionalLoopHeads() {
++  BlockOrders.assign(IR->GetHeader()->BlockCount, BlockOrder::Ahead);
++
++  for (auto [BlockNode, BlockHeader] : IR->GetBlocks()) {
++    auto Block = BlockHeader->C<IR::IROp_CodeBlock>();
++    BlockOrders[Block->ID] = BlockOrder::Passed;
++
++    auto CodeLast = IR->at(Block->Last);
++    // Advance past EndBlock to get at the exit.
++    --CodeLast;
++
++    auto [ExitNode, ExitOp] = CodeLast();
++    if (ExitOp->Op != IR::OP_CONDJUMP) {
++      continue;
++    }
++
++    // Blocks inside of a guest instruction have no guest state to suspend with.
++    auto Target = IR->GetOp<IR::IROp_CodeBlock>(ExitOp->C<IR::IROp_CondJump>()->TrueBlock);
++    if (BlockOrders[Target->ID] != BlockOrder::Ahead && (Target->EntryPoint || Target->GuestEntryOffset)) {
++      BlockOrders[Target->ID] = BlockOrder::ConditionalLoopHead;
++    }
++  }
++}
+ 
+ CodeBuffer::CodeBufferAllocation Arm64JITCore::AllocateCodeBufferInSharedCache(size_t Size) {
+   CodeBuffer::CodeBufferAllocation AllocatedInfo {};
+@@ -896,7 +925,9 @@ CPUBackend::CompiledCode Arm64JITCore::EmitJITCode(uint64_t Entry, uint64_t Size
+   PendingJumpThunks.clear();
+   DataBreakpointChecks.clear();
+   DataBreakpointExits.clear();
++  SuspendThunks.clear();
+   JumpTargets.resize(IR->GetHeader()->BlockCount, {});
++  FindConditionalLoopHeads();
+   Relocations.resize(PrevNumAllocations, FEXCore::CPU::Relocation::Default()); // Discard any relocations generated from a previous attempt
+   DebugData->GuestOpcodes.clear();
+   DebugData->Subblocks.clear();
+@@ -1002,6 +1033,12 @@ CPUBackend::CompiledCode Arm64JITCore::EmitJITCode(uint64_t Entry, uint64_t Size
+       PendingTargetLabel = nullptr;
+ 
+       BindOrRestart(Target);
++
++      // A conditional jump can't suspend itself, the flags it needs may only exist in its own block.
++      if (BlockOrders[BlockIROp->ID] == BlockOrder::ConditionalLoopHead) {
++        DebugData->GuestOpcodes.push_back({BlockIROp->GuestEntryOffset, GetCursorAddress<uint8_t*>() - CodeData.BlockBegin});
++        EmitSuspendInterruptCheck();
++      }
+     }
+ 
+     for (auto [CodeNode, IROp] : IR->GetCode(BlockNode)) {
+@@ -1035,6 +1072,7 @@ CPUBackend::CompiledCode Arm64JITCore::EmitJITCode(uint64_t Entry, uint64_t Size
+     BindOrRestart(&Exit.Slow);
+     EmitDataBreakpointExit(Exit);
+   }
++  EmitSuspendThunks();
+ 
+   ARMEmitter::ForwardLabel l_ExitLink;
+   for (auto& PendingJumpThunk : PendingJumpThunks) {
+diff --git a/FEXCore/Source/Interface/Core/JIT/JITClass.h b/FEXCore/Source/Interface/Core/JIT/JITClass.h
+index cb42968..5207a65 100644
+--- a/FEXCore/Source/Interface/Core/JIT/JITClass.h
++++ b/FEXCore/Source/Interface/Core/JIT/JITClass.h
+@@ -103,6 +103,15 @@ private:
+     return &JumpTargets[Block->ID];
+   }
+ 
++  enum class BlockOrder : uint8_t {
++    Ahead,
++    Passed,
++    ConditionalLoopHead,
++  };
++  fextl::vector<BlockOrder> BlockOrders;
++
++  void FindConditionalLoopHeads();
++
+   fextl::map<IR::NodeID, ARMEmitter::BiDirectionalLabel> CallReturnTargets;
+ 
+   struct PendingJumpThunk {
+@@ -132,6 +141,12 @@ private:
+   };
+   fextl::vector<DataBreakpointExitThunk> DataBreakpointExits;
+ 
++  struct SuspendThunk {
++    uint64_t GuestEntryOffset;
++    ARMEmitter::ForwardLabel Label {};
++  };
++  fextl::vector<SuspendThunk> SuspendThunks;
++
+   Utils::PoolBufferWithTimedRetirement<uint8_t*, 5000, 500> TempCodeBufferAllocator;
+ 
+   static uint64_t ExitFunctionLink(FEXCore::Core::CpuStateFrame* Frame, FEXCore::Context::ExitFunctionLinkData* Record);
+@@ -676,6 +691,7 @@ private:
+                   ARMEmitter::Register Divisor);
+ 
+   void EmitSuspendInterruptCheck();
++  void EmitSuspendThunks();
+ 
+   void EmitEntryPoint(ARMEmitter::BackwardLabel& HeaderLabel, bool CheckTF);
+ 

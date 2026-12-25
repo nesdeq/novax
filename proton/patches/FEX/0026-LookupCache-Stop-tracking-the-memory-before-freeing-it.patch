@@ -1,0 +1,24 @@
+Subject: [PATCH] LookupCache: Stop tracking the memory before freeing it
+
+Between VirtualFree and UnmarkOvercommitRange, a new thread can get the
+same address range for its own cache and mark it. The late unmark then
+removed that mark, so the first access to the new cache was not handled
+by the OvercommitTracker and crashed the thread, which kept the loader
+lock.
+
+---
+diff --git a/FEXCore/Source/Interface/Core/LookupCache.cpp b/FEXCore/Source/Interface/Core/LookupCache.cpp
+index 0b23030..1982732 100644
+--- a/FEXCore/Source/Interface/Core/LookupCache.cpp
++++ b/FEXCore/Source/Interface/Core/LookupCache.cpp
+@@ -71,8 +71,9 @@ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
+ }
+ 
+ LookupCache::~LookupCache() {
+-  FEXCore::Allocator::VirtualFree(reinterpret_cast<void*>(PagePointer), TotalCacheSize);
++  // Once freed, the range can belong to the cache of a new thread.
+   ctx->SyscallHandler->UnmarkOvercommitRange(PagePointer, TotalCacheSize);
++  FEXCore::Allocator::VirtualFree(reinterpret_cast<void*>(PagePointer), TotalCacheSize);
+ 
+   // No need to free BlockLinks map.
+   // These will get freed when their memory allocators are deallocated.

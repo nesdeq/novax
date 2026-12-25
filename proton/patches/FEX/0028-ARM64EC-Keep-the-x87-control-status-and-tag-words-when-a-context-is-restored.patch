@@ -1,0 +1,39 @@
+Subject: [PATCH] ARM64EC: Keep the x87 control, status and tag words when a
+ context is restored
+
+After a suspend, an exception or a long jump, x64 code goes on from an
+ARM64EC context. That has no place for these words, so they were loaded
+as zero. This moved the top of the x87 stack, marked all registers as
+empty and reduced the precision to 24 bits.
+
+---
+diff --git a/Source/Windows/ARM64EC/Module.cpp b/Source/Windows/ARM64EC/Module.cpp
+index ccfffc5..81b56f0 100644
+--- a/Source/Windows/ARM64EC/Module.cpp
++++ b/Source/Windows/ARM64EC/Module.cpp
+@@ -463,16 +463,8 @@ static void LoadStateFromECContext(FEXCore::Core::InternalThreadState* Thread, C
+     } else {
+       CTX->SetXMMRegistersFromState(Thread, reinterpret_cast<const __uint128_t*>(Context.FltSave.XmmRegisters), nullptr);
+     }
++    // The control, status and tag words are lost when converting to/from an ARM64EC context, so the current JIT state keeps its own.
+     memcpy(State.mm, Context.FltSave.FloatRegisters, sizeof(State.mm));
+-
+-    State.FCW = Context.FltSave.ControlWord;
+-    State.flags[FEXCore::X86State::X87FLAG_IE_LOC] = Context.FltSave.StatusWord & 1;
+-    State.flags[FEXCore::X86State::X87FLAG_C0_LOC] = (Context.FltSave.StatusWord >> 8) & 1;
+-    State.flags[FEXCore::X86State::X87FLAG_C1_LOC] = (Context.FltSave.StatusWord >> 9) & 1;
+-    State.flags[FEXCore::X86State::X87FLAG_C2_LOC] = (Context.FltSave.StatusWord >> 10) & 1;
+-    State.flags[FEXCore::X86State::X87FLAG_C3_LOC] = (Context.FltSave.StatusWord >> 14) & 1;
+-    State.flags[FEXCore::X86State::X87FLAG_TOP_LOC] = (Context.FltSave.StatusWord >> 11) & 0b111;
+-    State.AbridgedFTW = Context.FltSave.TagWord;
+   }
+ }
+ 
+@@ -1215,6 +1207,7 @@ NTSTATUS ThreadInit() {
+                             .AMD64_MxCsr_copy = 0x1f80,
+                             .AMD64_ControlWord = 0x27f};
+   Exception::LoadStateFromECContext(Thread, CPUArea.ContextAmd64().AMD64_Context);
++  Frame->State.FCW = CPUArea.ContextAmd64().AMD64_ControlWord;
+ 
+   Thread->FrontendPtr =
+     new FrontendThreadData(FEX::Windows::DupHandle(GetCurrentThread(), THREAD_QUERY_INFORMATION | THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT));

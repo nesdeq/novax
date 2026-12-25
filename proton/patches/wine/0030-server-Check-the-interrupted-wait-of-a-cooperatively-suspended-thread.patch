@@ -1,0 +1,27 @@
+Subject: [PATCH] server: Check the interrupted wait of a cooperatively suspended
+ thread
+
+A thread that is suspended while it waits inside an emulator callback
+only takes note of the suspend and runs on until the callback ends. The
+server skipped its wait as long as it counted as suspended and did not
+check it again afterwards, so the wait never ended. NtTerminateThread
+waits this way, and the suspending thread then waited for ever as well.
+
+---
+diff --git a/server/thread.c b/server/thread.c
+index fe1835e..b8a139f 100644
+--- a/server/thread.c
++++ b/server/thread.c
+@@ -2162,6 +2162,12 @@ DECL_HANDLER(select)
+         release_object( ctx );
+         current->context = NULL;
+     }
++    else if (get_error() == STATUS_THREAD_WAS_SUSPENDED)
++    {
++        /* the thread runs on, but the wait that its signal interrupted was skipped as suspended */
++        wake_thread( current );
++        set_error( STATUS_THREAD_WAS_SUSPENDED );
++    }
+     return;
+ 
+ invalid_param:
