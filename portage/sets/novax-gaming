@@ -11,4 +11,6 @@ sys-apps/hexagonrpc
 sys-apps/steamos-manager
 sys-apps/which
 sys-kernel/scx-lavd
+sys-process/lsof
 x11-libs/libXrandr
+x11-themes/vanilla-dmz-xcursors

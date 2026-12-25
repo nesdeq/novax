@@ -22,7 +22,7 @@ case ${newest##*/} in
 esac
 
 # Steam lists only the compatibility tools it finds here when it starts
-mkdir -p "$steam/compatibilitytools.d"
+mkdir -p "$steam"/{compatibilitytools.d,config}
 find "$steam/compatibilitytools.d" -xtype l -delete
 for tool in /usr/share/steam/compatibilitytools.d/*/; do
 	ln -sfn "${tool%/}" "$steam/compatibilitytools.d/"

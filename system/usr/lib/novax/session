@@ -42,7 +42,7 @@ export STEAMOS_STEAM_REBOOT_SENTINEL=$XDG_RUNTIME_DIR/steam-reboot
 export STEAMOS_STEAM_SHUTDOWN_SENTINEL=$XDG_RUNTIME_DIR/steam-shutdown
 export SRT_LOG_TO_JOURNAL=1
 export QT_IM_MODULE=steam GTK_IM_MODULE=Steam
-export XCURSOR_THEME=steam XCURSOR_SCALE=256
+export XCURSOR_THEME=DMZ-White XCURSOR_SIZE=48
 
 export mesa_glthread=true
 export VKD3D_SWAPCHAIN_LATENCY_FRAMES=3
@@ -59,8 +59,7 @@ export LEPTON_ENV_SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=1
 rm -f "$STEAMOS_STEAM_REBOOT_SENTINEL" "$STEAMOS_STEAM_SHUTDOWN_SENTINEL"
 systemctl --user start novax-gaming.target
 gamescope --steam --backend drm --rt --xwayland-count 2 --mangoapp --prefer-output '*,DSI-1' \
-	--default-touch-mode 4 --hide-cursor-delay 3000 --fade-out-duration 200 \
-	--cursor "$steam/tenfoot/resource/images/cursors/arrow.png" -- /usr/lib/novax/steam || true
+	--default-touch-mode 4 --hide-cursor-delay 3000 --fade-out-duration 200 -- /usr/lib/novax/steam || true
 systemctl --user stop novax-gaming.target
 
 if [[ -e $STEAMOS_STEAM_REBOOT_SENTINEL ]]; then

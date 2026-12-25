@@ -22,19 +22,30 @@ awk -F'"' -v first="$first" '
 
 rm -rf "$home"
 mkdir -p "$steam"/{package,lib/aarch64-linux-gnu} "$home/.steam"
-unzip -q "$feed/$first".zip.[!v]* -d "$steam"
+# A few links have backslashes in their paths, which only the updater can handle.
+unzip -q "$feed/$first".zip.[!v]* -x '*\\*' -d "$steam"
 chmod 755 "$steam/steamrtarm64/steam"
 tar -xf "$work/dl/steam-runtime-steamrt-arm64.tar.xz" -C "$steam"
-ibus=$(cd "$steam" && echo steam-runtime-steamrt-arm64/steamrt3c_platform_*/files/lib/aarch64-linux-gnu/libibus-1.0.so.5.*)
-ln -s "../../$ibus" "$steam/lib/aarch64-linux-gnu/libibus-1.0.so.5"
+# The ARM client runs outside its runtime, but needs these libraries from it.
+cd "$steam/lib/aarch64-linux-gnu"
+runtime=$(echo ../../steam-runtime-steamrt-arm64/steamrt3c_platform_*/files/lib/aarch64-linux-gnu)
+for library in libFLAC.so.8 libSDL2-2.0.so.0 libasyncns.so.0 libatk-1.0.so.0 libatk-bridge-2.0.so.0 libatspi.so.0 \
+    libavahi-client.so.3 libavahi-common.so.3 libbrotlicommon.so.1 libbrotlidec.so.1 libcups.so.2 libgdk-x11-2.0.so.0 \
+    libgdk_pixbuf-2.0.so.0 libgssapi_krb5.so.2 libgtk-x11-2.0.so.0 libibus-1.0.so.5 libk5crypto.so.3 libkrb5.so.3 \
+    libkrb5support.so.0 libopenal.so.1 libpulse.so.0 libsndfile.so.1 libssh2.so.1 libvdpau.so.1 \
+    pulseaudio/libpulsecommon-16.1.so; do
+    ln -s "$runtime/$library"* "${library##*/}"
+    [[ -e ${library##*/} ]]
+done
 for link in steam: root: sdk32:/linux32 sdk64:/linux64 sdkarm64:/linuxarm64 bin32:/ubuntu12_32 bin64:/ubuntu12_64; do
     ln -s "../.local/share/Steam${link#*:}" "$home/.steam/${link%:*}"
 done
 # In Deck mode Steam always goes back to a steamdeck channel. The session picks the ARM one when it starts Steam.
 echo steamdeck_stable >"$steam/package/beta"
-chown -R 1000:1000 "$home"
+# Steam refuses to run as root.
+chown -R nobody: "$home"
 
-systemd-run --quiet --wait --collect --pipe --uid=1000 --gid=1000 --setenv=HOME="$home" \
+systemd-run --quiet --wait --collect --pipe --uid=nobody --setenv=HOME="$home" \
     --property=PrivateNetwork=yes --property=PrivateTmp=yes --working-directory="$feed" \
     bash -s "$steam" <<'EOF'
 set -euo pipefail
@@ -43,7 +54,9 @@ curl --silent --retry 10 --retry-connrefused --output /dev/null http://127.0.0.1
 exec {screen}< <(exec Xvfb -displayfd 1 -screen 0 1280x960x24 -nolisten tcp 2>/dev/null)
 read -r number <&"$screen"
 export DISPLAY=:$number LD_LIBRARY_PATH=$1/steamrtarm64:$1/lib/aarch64-linux-gnu
-"$1/steamrtarm64/steam" -overridepackageurl http://127.0.0.1:8080 -steamdeck -clientbeta linux_arm64_stable -exitsteam
+# With -exitsteam it always ends with 254.
+"$1/steamrtarm64/steam" -overridepackageurl http://127.0.0.1:8080 -steamdeck -clientbeta linux_arm64_stable -exitsteam ||
+    [[ $? == 254 ]]
 EOF
 
 # Lines are "path,size;time;checksum". Directories and links have negative sizes.
@@ -54,5 +67,5 @@ done <"$steam/package/$manifest.installed"
 [[ -e $steam/steamrtarm64/steamui.so ]]
 
 rm -rf "$steam"/{logs,appcache/httpcache,appcache/cefdata,config/htmlcache,package/steam_client_metrics.bin} \
-    "$home"/.steam/{registry.vdf,steam.pid,steam.token}
+    "$home"/{.cache,.steam/{registry.vdf,steam.pid,steam.token}}
 find "$home" \( -type s -o -type p \) -delete

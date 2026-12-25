@@ -8,3 +8,4 @@ media-libs/mesa ~arm64
 sys-apps/zram-generator ~arm64
 sys-kernel/linux-firmware ~arm64
 x11-libs/libdrm ~arm64
+x11-themes/vanilla-dmz-xcursors ~arm64
