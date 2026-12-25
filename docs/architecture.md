@@ -18,6 +18,7 @@ Every package is compiled with the flags below, except these, which only exist a
 - Steam client (Valve's native ARM64 build)
 - Vendor firmware: audio and compute DSPs, Wi-Fi, video, speaker amplifiers
 - FEX's x86 root filesystem
+- Wine Mono, Wine Gecko and Xalia, which Proton contains
 - OpenABL and the vendor boot chain, which are already on the device and stay unchanged
 
 Out of scope: other devices, a desktop environment, installation to internal storage.

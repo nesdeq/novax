@@ -14,7 +14,7 @@ Requires [OpenABL](https://github.com/OpenHandheldCollective/OpenABL) 1.2 or lat
    xz -dc novax-<version>.img.xz | sudo dd of=/dev/rdiskN bs=4m
    ```
 
-3. Put the card into the device and switch it on. The first start creates the data partition, which takes a little longer.
+3. Put the card into the device and switch it on. The first start creates the data partition and copies 2 GB of Steam to it, so it takes longer than later ones.
 
 Writing a newer image to the same card keeps games, settings and logins.
 
