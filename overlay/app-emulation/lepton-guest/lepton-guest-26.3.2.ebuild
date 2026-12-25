@@ -135,8 +135,8 @@ src_configure() {
 	cmake -S "${WORKDIR}/Fossilize-${FOSSILIZE}" -B "${WORKDIR}/fossilize" -G Ninja \
 		-DANDROID=ON \
 		-DCMAKE_BUILD_TYPE=None \
-		-DCMAKE_C_FLAGS="${TARGET[*]} ${CFLAGS} -DNDEBUG" \
-		-DCMAKE_CXX_FLAGS="${TARGET[*]} ${CXXFLAGS} -DNDEBUG" \
+		-DCMAKE_C_FLAGS="${TARGET[*]} ${CFLAGS} -DNDEBUG -DANDROID" \
+		-DCMAKE_CXX_FLAGS="${TARGET[*]} ${CXXFLAGS} -DNDEBUG -DANDROID" \
 		-DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld -static-libstdc++ -Wl,-s" \
 		-DCMAKE_SYSTEM_NAME=Linux \
 		-DCMAKE_SYSTEM_PROCESSOR=aarch64 \
