@@ -27,7 +27,7 @@ Writing a newer image to the same card keeps games, settings and logins.
 
 ## Build
 
-See [docs/build.md](docs/build.md). The design is in [docs/architecture.md](docs/architecture.md).
+See [docs/build.md](docs/build.md). The design is in [docs/architecture.md](docs/architecture.md), the reasons for it in [docs/decisions.md](docs/decisions.md).
 
 ## License
 
