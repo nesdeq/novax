@@ -65,9 +65,9 @@ options    root=PARTUUID=<uuid> rootfstype=erofs rootwait ro init=/usr/lib/novax
 
 | Number | Partition | Format | Contents |
 |---|---|---|---|
-| 1 | boot | FAT32 | Kernel, device tree and boot entry of each installed version |
+| 1 | boot | FAT32 | Kernel, device tree and boot entry |
 | 2 | system A | EROFS | Read-only system |
-| 3 | system B | EROFS | Read-only system, empty until the first update |
+| 3 | system B | none | Reserved for the update in step 8 |
 | 4 | data | ext4 with case-insensitive folders | `/home`, `/var` and changes to `/etc` |
 
 The image contains partitions 1 and 2. The first start creates 3 and 4 and fills the card. Writing a new image to the card keeps the data partition.
@@ -78,9 +78,11 @@ Steam calls programs named `steamos-*` for what a SteamOS device does outside of
 
 EROFS was the fastest read-only filesystem and ext4 the best all-round writable one in [Bootlin's SD card tests](https://bootlin.com/pub/conferences/2023/eoss/opdenacker-finding-best-block-filesystem/opdenacker-finding-best-block-filesystem.pdf). Case-insensitive folders serve Windows games.
 
-### Updates and rollback
+### Updates
 
-An update writes the unused system partition and adds a boot entry with a limited number of attempts (`novax-<version>+3.conf`). OpenABL counts each attempt down. When Steam's gaming mode is up, a service removes the counter. When no attempts are left, OpenABL starts the previous version.
+An update is a newer image written to the card. It replaces the boot entry and system A, so the way back is to write the older image.
+
+Step 8 replaces this with an update on the device that rolls back: it writes the unused system partition and adds a boot entry with a limited number of attempts (`novax-<version>+3.conf`), which OpenABL counts down. A service removes the counter when Steam's gaming mode is up. When no attempts are left, OpenABL starts the previous version.
 
 ### Build
 
@@ -126,7 +128,7 @@ Linux 7.4 from kernel.org with the Nova's drivers ported onto it. Retroid built 
 
 - **Device tree:** Retroid's. The one in 7.4 is older and lacks the panel, gamepad, stick LEDs and internal microphones. Its low-power modes for voltage regulators are a tuning candidate.
 - **Patches:** `kernel/patches/series` lists each one with its source and reason. A patch is dropped once upstream contains it.
-- **Panel:** runs in DSI video mode, because the display hardware can only wait for a late frame there. Below 65 fps a timer in the driver shows each frame twice or more. The panel stays dark until the first picture.
+- **Panel:** runs in DSI video mode, because the display hardware can only wait for a late frame there. Below 65 fps a timer in the driver shows each frame twice or more. The panel starts at brightness 0 and gets the user's value once it is on.
 - **Firmware:** files use the names in Retroid's device tree. The gyro's sensor data is pinned together with the audio DSP firmware it was captured with.
 - **Configuration:** `kernel/config` lists what the Nova uses, and everything it does not list is off (`allnoconfig`). `sched_ext`, BTF, ftrace, debugfs and the energy model stay, because `scx_lavd` needs them. Binder stays for Android games.
 - **Page size:** 4K, because x86 programs need it.
@@ -140,7 +142,7 @@ Two profiles, switched in Steam's performance menu through steamos-manager. It a
 |---|---|---|
 | CPU scheduler | `scx_lavd --balanced` | `scx_lavd --performance` |
 | CPU governor | `schedutil`, up to 2016, 2323 and 2477 MHz (small, large and prime cores) | `schedutil`, full range: 2016, 2803 and 2957 MHz |
-| GPU governor | `simple_ondemand`, 124.8 to 680 MHz, load checked every 50 ms | `simple_ondemand`, 124.8 to 680 MHz, load checked every 16 ms |
+| GPU governor | `simple_ondemand`, 220 to 680 MHz, load checked every 50 ms | `simple_ondemand`, 220 to 680 MHz, load checked every 16 ms |
 | Fan | Retroid's temperature points | Same levels 10 °C earlier |
 | Wi-Fi power save | on | off |
 
@@ -256,7 +258,7 @@ Compare novax builds with each other in fixed game scenes. Change one thing at a
 
 ### 8. Release
 
-Rebuild everything from a clean state.
+Build the update on the device, then rebuild everything from a clean state.
 
 **Gate**
 - [ ] The image is built only from pinned inputs, starting from an empty build root

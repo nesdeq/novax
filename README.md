@@ -4,7 +4,7 @@ A Gentoo Linux for the Retroid Pocket Nova, compiled for its CPU. It boots from 
 
 ## Install
 
-Requires [OpenABL](https://github.com/OpenHandheldCollective/OpenABL) 1.2 or later on the device. Android on the internal storage stays unchanged.
+Requires [OpenABL](https://github.com/OpenHandheldCollective/OpenABL) 1.2 or later on the device and an SD card of at least 32 GB. Android on the internal storage stays unchanged.
 
 1. Find the SD card with `diskutil list`. The next step overwrites the system on it.
 2. Write the image, with the card's number in place of `N`:
