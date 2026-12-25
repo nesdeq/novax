@@ -68,11 +68,44 @@ done <"$steam/package/$manifest.installed"
 
 rm -rf "$steam"/{logs,appcache/httpcache,appcache/cefdata,config/htmlcache,package/steam_client_metrics.bin} \
     "$home"/{.cache,.steam/{registry.vdf,steam.pid,steam.token}}
-# Steam changes the password only in developer mode.
+# Steam changes the password only in developer mode. The numbers are its own format: 3801 shows the advanced view of the
+# performance menu, a00101 turns on variable refresh, which Steam otherwise turns off at every start.
 mkdir -p "$steam/config"
 cat >"$steam/config/config.vdf" <<'EOF'
 "InstallConfigStore"
 {
+	"Software"
+	{
+		"Valve"
+		{
+			"Steam"
+			{
+				"Perf"
+				{
+					"GameProfiles"
+					{
+						"Global"
+						{
+							"0"
+							{
+								"0"		"3801"
+							}
+						}
+						"App"
+						{
+							"769"
+							{
+								"0"
+								{
+									"0"		"a00101"
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
 	"developer"
 	{
 		"DevModeEnabled"		"1"

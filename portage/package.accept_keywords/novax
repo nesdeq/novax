@@ -1,5 +1,6 @@
 app-misc/evtest ~arm64
 dev-libs/wayland-protocols ~arm64
+dev-python/uv ~arm64
 games-util/game-device-udev-rules ~arm64
 gui-wm/gamescope **
 media-libs/glfw ~arm64

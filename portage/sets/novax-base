@@ -6,6 +6,7 @@ app-arch/zstd
 app-editors/nano
 app-misc/jq
 app-shells/bash
+dev-python/uv
 media-fonts/noto
 media-fonts/noto-cjk
 media-fonts/noto-emoji

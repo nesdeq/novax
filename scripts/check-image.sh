@@ -98,6 +98,7 @@ done
 
 [[ $(awk -F: '$2 !~ /^(\*|!\*?)$/ { print $1 }' "$system/etc/shadow") == deck ]] || fail "another account than deck has a password, or deck has none"
 grep --quiet '"DevModeEnabled"[[:space:]]*"1"' "$system$steam/config/config.vdf" || fail "Steam's developer mode is off"
+grep --quiet '"0"[[:space:]]*"a00101"' "$system$steam/config/config.vdf" || fail "variable refresh is off"
 [[ ! -s $system/etc/machine-id ]] || fail "machine ID"
 keys=$(find "$system" -name 'ssh_host_*_key' -o -name authorized_keys -o -name loginusers.vdf)
 [[ ! $keys ]] || fail "keys or logins: $keys"
@@ -121,10 +122,14 @@ systemctl --machine="$machine" start polkit
 warnings=$(journalctl --machine="$machine" --boot --no-pager --quiet --output=cat --unit=polkit --priority=warning)
 [[ ! $warnings ]] || fail "polkit: $warnings"
 
-echo "Password"
 run() {
     systemd-run --quiet --machine="$machine" --pipe --wait --collect "$@"
 }
+action=$(run busctl call org.freedesktop.UPower /org/freedesktop/UPower org.freedesktop.UPower GetCriticalAction)
+[[ $action == 's "PowerOff"' ]] || fail "with an empty battery the system does: $action"
+[[ $(run --uid=deck bash -lc 'uv --version && echo "$PATH"') == uv\ *$'\n'/home/deck/.local/bin:* ]] || fail "uv or its programs are not found"
+
+echo "Password"
 steam_sets() { # ARGUMENT... with the input of Steam's dialog
     # pkexec refuses a program whose parent is the first process, so a shell stays in between
     run --uid=deck bash -c 'steamos-passwd "$@"; exit $?' - "$@" &>/dev/null
