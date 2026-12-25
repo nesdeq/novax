@@ -7,7 +7,7 @@ A source-built Gentoo Linux for the Retroid Pocket Nova. It boots from an SD car
 | Item | Value |
 |---|---|
 | SoC | QCS8550 (SM8550): 1x Cortex-X3, 2x A715, 2x A710, 3x A510, Adreno 740 GPU |
-| Panel | 1280x960 OLED, 120 and 60 Hz |
+| Panel | 1280x960 OLED, 60 Hz or variable from 65 to 120 Hz |
 | Deliverable | `novax-<version>.img.xz`, flashed to an SD card |
 | Goal, Performance profile | Highest frame rate and 1% lows that hold over a long session |
 | Goal, Balanced profile | A steady target frame rate at the lowest power |
@@ -32,7 +32,9 @@ Out of scope: other devices, a desktop environment, installation to internal sto
 | Heat | No permanent clock locks, early fan in Performance |
 | Loading | Compressed read-only system, ext4 for games |
 | Memory | Compressed swap in RAM |
+| Uneven frame times | Variable refresh rate |
 | Input lag | gamescope directly on the display, LAVD, 120 Hz |
+| Menus over a running game | Games submit to a lower GPU priority than Steam |
 | Native games | ARM64 Linux games, emulators, Android games through Valve's Lepton |
 
 ## How
@@ -119,9 +121,12 @@ Linux 7.4 from kernel.org with the Nova's drivers ported onto it. Retroid built 
 | 1 | Retroid `linux`, branch `retroidpocket/v7.3` | Device tree, panel, display pipeline, gamepad, stick LEDs, touch, fan, audio and microphone routing, Wi-Fi recovery |
 | 2 | Retroid `alsa-ucm-conf` and `audioreach-topology` | Speaker, headphone, microphone and DisplayPort audio configuration |
 | 3 | Armada, then pocknix-os | Only what Retroid lacks: rumble, gyro, suspend and power fixes, GPU fixes, FEX support, firmware files |
+| 4 | PortareOS | Variable refresh rate and the panel's video mode, measured on a Nova |
+| 5 | NovaDeck | Fixes for GPU clocks, Wi-Fi and video decoding |
 
 - **Device tree:** Retroid's. The one in 7.4 is older and lacks the panel, gamepad, stick LEDs and internal microphones. Its low-power modes for voltage regulators are a tuning candidate.
 - **Patches:** `kernel/patches/series` lists each one with its source and reason. A patch is dropped once upstream contains it.
+- **Panel:** runs in DSI video mode, because the display hardware can only wait for a late frame there. Below 65 fps a timer in the driver shows each frame twice or more. The panel stays dark until the first picture.
 - **Firmware:** files use the names in Retroid's device tree. The gyro's sensor data is pinned together with the audio DSP firmware it was captured with.
 - **Configuration:** `kernel/config` lists what the Nova uses, and everything it does not list is off (`allnoconfig`). `sched_ext`, BTF, ftrace, debugfs and the energy model stay, because `scx_lavd` needs them. Binder stays for Android games.
 - **Page size:** 4K, because x86 programs need it.
@@ -146,6 +151,7 @@ Two profiles, switched in Steam's performance menu through steamos-manager. It a
 - Same in both: interrupts on cores 0 to 2, zram with zstd, realtime priority for display and audio threads (the kernel's default for interrupt threads, `--rt` for gamescope, rtkit for PipeWire).
 - Left alone in both: the `schedutil` rate limit, because LAVD sets the CPU frequency targets, and PCIe power saving, because only Wi-Fi uses PCIe and has its own setting.
 - The kernel's thermal limits stay active in both, and nothing is overclocked.
+- UPower switches the device off at 3 % battery in both.
 
 ### Gaming stack
 
@@ -154,6 +160,10 @@ Mesa (Turnip Vulkan, Freedreno OpenGL), gamescope, PipeWire, InputPlumber, Mango
 - systemd starts gamescope with Steam in gaming mode (Big Picture) at boot. This is the only graphical session: no desktop environment and no display manager is installed.
 - Our Proton build is offered in Steam next to Valve's, per game or as the default. Nothing presets it, because it needs a runtime from Valve that Steam has to install first.
 - The gamepad reports its buttons by position. `steam-preload` tells Steam that they carry Nintendo's letters, so the right button selects and Steam shows the printed letters.
+- Variable refresh is Steam's own switch in the performance menu. The prepared Steam configuration turns it on.
+- The session writes `FD_LOW_PRIORITY=1` to a file that Steam's launcher passes to games. Our Mesa then puts their work on a GPU ring that Steam's menus preempt.
+- Steam moves the mouse through X11. Xwayland forwards that to gamescope with libei.
+- `uv` installs Python versions into the user's home directory. The image has no Python of its own.
 - SDL 2, SDL 3 and PulseAudio's client library are installed for native games from outside of Steam. SDL 2 is the version that runs on SDL 3.
 - Android games run in Lepton, which Steam installs. The system adds what Lepton expects from it:
   - Mesa and Fossilize for Android, built by the package `lepton-guest`
@@ -216,7 +226,8 @@ Assemble, compress and check the image.
 
 **Gate**
 - [ ] The device boots straight into Steam's gaming mode without a keyboard
-- [ ] Display at 120 and 60 Hz, brightness, touch
+- [ ] Display at 120 and 60 Hz, brightness, touch, no white flash at start and wake
+- [ ] Variable refresh follows the frame rate of a game, and Steam's switch turns it off and on
 - [ ] Buttons including the two on the back, sticks, triggers, rumble, gyro, stick LEDs
 - [ ] Speakers, headphones, internal and headset microphone
 - [ ] Wi-Fi with full throughput with power saving on and off, Bluetooth, USB, DisplayPort picture and sound

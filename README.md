@@ -21,8 +21,10 @@ Writing a newer image to the same card keeps games, settings and logins.
 ## Use
 
 - **Power profiles:** Balanced and Performance, in Steam's performance menu.
+- **Variable refresh rate:** on by default. The switch is in the same menu, in the advanced view.
 - **Windows games:** novax's Proton is listed under Properties > Compatibility of a game.
 - **SSH and `sudo`:** `ssh deck@<IP address>`, password `deck`. Change it in Steam under Settings > Developer > Change User Password. root cannot log in.
+- **Python:** `uv python install 3.14` installs a version into your home directory.
 - **USB drives:** Settings > Storage formats them. A drive with a file system is mounted when it is plugged in.
 
 ## Build
