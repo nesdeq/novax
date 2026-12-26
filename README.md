@@ -97,4 +97,4 @@ Everything else:
 
 novax uses patches and findings from [Retroid](https://github.com/RetroidPocket/linux), [Armada](https://github.com/armada-os/armada), [pocknix](https://github.com/shuuri-labs/pocknix-os), [PortareOS](https://github.com/portare-ch/portareos), [NovaDeck](https://github.com/Nova-Deck/os-build) and [ROCKNIX](https://github.com/ROCKNIX/distribution). Thank you, we owe you a beer each.
 
-GPL-2.0-only, see [LICENSE](LICENSE). A patch is under the license of the project it changes. Steam, the vendor firmware and the game in the picture belong to their owners. Not affiliated with Retroid, Valve or Qualcomm.
+GPL-2.0-only, see [LICENSE](LICENSE). A patch is under the license of the project it changes. Steam, the vendor firmware and the game in the picture belong to their owners.
