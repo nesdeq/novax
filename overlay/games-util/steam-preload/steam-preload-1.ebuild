@@ -4,7 +4,7 @@ EAPI=8
 
 inherit toolchain-funcs
 
-DESCRIPTION="What Steam's ARM client lacks: libXrandr, the processor's name, the button letters, a frame generation switch"
+DESCRIPTION="What Steam's ARM client lacks: libXrandr, processor name, button letters, our Proton by default, a frame generation switch"
 S="${WORKDIR}"
 
 LICENSE="GPL-2"

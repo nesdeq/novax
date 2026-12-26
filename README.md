@@ -62,7 +62,7 @@ You need [OpenABL](https://github.com/OpenHandheldCollective/OpenABL) 1.2 or lat
    ```
 
 4. Put the card in and switch the device on. The first start takes longer because it copies 2 GB of Steam.
-5. Sign in, then **make novax Proton the default for all games**: Settings > Compatibility > Default compatibility tool. We strongly recommend it. Valve's Proton is in the list too, but ours is built for this chip and has fixes for crashes and hangs on ARM that Valve's doesn't.
+5. Sign in and install your games. There's nothing to set up: they run with novax Proton, which is built for this chip and has fixes for crashes and hangs on ARM that Valve's doesn't.
 
 Writing a newer image to the same card keeps your games, settings and logins.
 
@@ -79,7 +79,7 @@ In Steam's performance menu:
 
 Everything else:
 
-- **Windows games:** use novax Proton for all of them, see step 5 above. A single game can still get another version under Properties > Compatibility.
+- **Proton:** every x86 game uses novax Proton, even one with a Linux version, so Steam downloads the Windows version instead. Android games use Valve's Lepton, and ARM64 programs you add yourself run without either. A single game can get another version under Properties > Compatibility.
 - **SSH and `sudo`:** `ssh deck@<IP address>`, password `deck`. Please change it, under Settings > Developer > Change User Password. root cannot log in.
 - **USB drives:** Settings > Storage formats them. Drives with a file system are mounted when plugged in.
 - **Python:** `uv python install 3.14`.

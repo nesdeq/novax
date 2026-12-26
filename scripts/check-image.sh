@@ -108,6 +108,10 @@ done
 [[ $(awk -F: '$2 !~ /^(\*|!\*?)$/ { print $1 }' "$system/etc/shadow") == deck ]] || fail "another account than deck has a password, or deck has none"
 grep --quiet '"DevModeEnabled"[[:space:]]*"1"' "$system$steam/config/config.vdf" || fail "Steam's developer mode is off"
 grep --quiet '"0"[[:space:]]*"a00101"' "$system$steam/config/config.vdf" || fail "variable refresh is off"
+# The two places in Steam's client that steam-preload looks for
+for code in '\x00\x10\x40\xb9\x1f\xe4\x03\x71' '\x01\x10\x40\xb9\x3f\x00\x15\x6b\x94\xd2\x80\x9a'; do
+    LC_ALL=C grep --quiet --text --perl-regexp "$code" "$system$steam/steamrtarm64/steamclient.so" || fail "novax Proton is not Steam's default"
+done
 # openssl opens files with fopen64(), like Steam's web helper
 chroot "$system" env LD_PRELOAD=/usr/lib64/libsteam-preload.so \
     bash -c 'for file in "$0"/steamui/chunk~*.js; do (exec -a steamwebhelper openssl enc -in "$file"); done' "$steam" |

@@ -1,4 +1,4 @@
-/* Corrects what Steam's ARM client believes about the device, and gives its interface a switch for frame generation. */
+/* Corrects what Steam's ARM client believes about the device, makes novax Proton its default, and gives it a switch for frame generation. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
@@ -58,12 +58,88 @@ static void correct_cpu(void)
 	globfree(&limits);
 }
 
-/* Bit 26 of a controller's abilities stands for Nintendo's letters, but every handheld gets the constant 0x160bfff */
-static int add_nintendo_letters(struct dl_phdr_info *module, size_t size, void *done)
+static int replace(uint32_t *code, uint32_t instruction)
+{
+	long page = sysconf(_SC_PAGESIZE);
+	void *start = (void *)((uintptr_t)code & -page);
+
+	if (mprotect(start, page, PROT_READ | PROT_WRITE | PROT_EXEC))
+		return 0;
+	*code = instruction;
+	__builtin___clear_cache((char *)code, (char *)(code + 1));
+	mprotect(start, page, PROT_READ | PROT_EXEC);
+	return 1;
+}
+
+static int is_call(uint32_t code)
+{
+	return (code & 0xfc000000) == 0x94000000;
+}
+
+static uint32_t *target(uint32_t *call)
+{
+	return call + ((int32_t)(*call << 6) >> 6);
+}
+
+struct tool {
+	const char *name, *settings;
+	int priority;
+};
+
+static struct tool *(*valves_choice)(void *, uint32_t), *(*default_tool)(void *, uint32_t);
+
+/* Android games and ARM64 versions keep the tool that Valve chose */
+static struct tool *default_for(void *tools, uint32_t app)
+{
+	struct tool *choice = valves_choice(tools, app);
+
+	if (choice && choice->name && (!strncmp(choice->name, "lepton", strlen("lepton")) || !strcmp(choice->name, "steamrt4-any")))
+		return NULL;
+	return default_tool(tools, app);
+}
+
+/* Keeps a default of priority 250 away from shortcuts to ARM programs, and returns the first of the two calls that would log each use */
+static uint32_t *correct_default(uint32_t *branch, uint32_t app)
+{
+	uint32_t *log[2], *next = branch + (*branch >> 5 & 0x3fff);
+
+	for (int i = 0; i < 2; next++)
+		if (is_call(*next))
+			log[i++] = next;
+	/* cbz in front of the six instructions with the first call's arguments */
+	if (target(log[0]) != target(log[1]) || log[0][-7] >> 24 != 0xb4)
+		return NULL;
+	/* b past the first call, nop for the second, and tbz wN, #31, because only shortcuts have that bit */
+	if (!replace(log[0] - 6, 0x14000007) || !replace(log[1], 0xd503201f) || !replace(branch, 0x36f80000 | (*branch & 0x7ffe0) | app))
+		return NULL;
+	return log[0];
+}
+
+/* Calls default_for() instead, over a jump in the place of the unused log call, because this library is out of a call's reach */
+static int correct_choice(uint32_t *choice, uint32_t *call, uint32_t *log)
+{
+	uint64_t address = (uintptr_t)default_for;
+	uint32_t *jump = log - 5;
+
+	valves_choice = (struct tool * (*)(void *, uint32_t)) target(choice);
+	default_tool = (struct tool * (*)(void *, uint32_t)) target(call);
+	/* ldr x16, the address behind it; br x16; bl */
+	return replace(jump, 0x58000050) && replace(jump + 1, 0xd61f0200) && replace(jump + 2, address) && replace(jump + 3, address >> 32) &&
+	       replace(call, 0x94000000 | ((jump - call) & 0x3ffffff));
+}
+
+/* App, priority and tool. From priority 250 on, the default (app 0) overrides Valve's choice for a game and its Linux version. */
+static const char tools[] =
+	"0 250 novax-proton,"
+	/* Parts of Proton that only exist for Linux: BattlEye, EasyAntiCheat, Voice Files, Contrib */
+	"1161040 250 native,1826330 250 native,3086180 250 native,4862110 250 native,"
+	/* RimWorld has an ARM64 version, but Valve's choice does not show it */
+	"294100 250 steamrt4-any";
+
+static int correct_client(struct dl_phdr_info *module, size_t size, void *done)
 {
 	static const char client[] = "/steamrtarm64/steamclient.so";
 	size_t length = strlen(module->dlpi_name);
-	long page = sysconf(_SC_PAGESIZE);
 
 	if (length < sizeof(client) || strcmp(module->dlpi_name + length - (sizeof(client) - 1), client))
 		return 0;
@@ -71,24 +147,28 @@ static int add_nintendo_letters(struct dl_phdr_info *module, size_t size, void *
 	for (int i = 0; i < module->dlpi_phnum; i++) {
 		const ElfW(Phdr) *segment = &module->dlpi_phdr[i];
 		uint32_t *code = (uint32_t *)(module->dlpi_addr + segment->p_vaddr);
-		uint32_t low[32] = { 0 };
+		uint32_t low[32] = { 0 }, app = 0, *log = NULL;
 
 		if (segment->p_type != PT_LOAD || !(segment->p_flags & PF_X))
 			continue;
-		for (size_t j = 0; j < segment->p_filesz / sizeof(*code); j++) {
-			void *start = (void *)((uintptr_t)&code[j] & -page);
-
+		for (size_t j = 10; j < segment->p_filesz / sizeof(*code); j++) {
 			/* mov xN, #low */
 			if ((code[j] & 0xffe00000) == 0xd2800000)
 				low[code[j] & 31] = code[j] >> 5 & 0xffff;
-			/* movk xN, #0x160, lsl 16 */
-			if ((code[j] & ~31u) != 0xf2a02c00 || low[code[j] & 31] != 0xbfff)
-				continue;
-			if (mprotect(start, page, PROT_READ | PROT_WRITE | PROT_EXEC))
-				continue;
-			code[j] |= 1 << (26 - 16 + 5);
-			__builtin___clear_cache((char *)&code[j], (char *)&code[j + 1]);
-			mprotect(start, page, PROT_READ | PROT_EXEC);
+			/* movk xN, #0x160, lsl 16: a handheld's abilities, 0x160bfff, where bit 26 stands for Nintendo's letters */
+			if ((code[j] & ~31u) == 0xf2a02c00 && low[code[j] & 31] == 0xbfff)
+				replace(&code[j], code[j] | 1 << (26 - 16 + 5));
+
+			/* mov wN, w1: the app that a function is called for */
+			if ((code[j] & ~31u) == 0x2a0103e0)
+				app = code[j] & 31;
+			/* ldr w0, [x0, #16]; cmp w0, #249; b.gt: the default's priority */
+			if (code[j - 2] == 0xb9401000 && code[j - 1] == 0x7103e41f && (code[j] & 0xfffc001f) == 0x5400000c && app)
+				log = correct_default(&code[j], app);
+			/* ldr w1, [x0, #16]; cmp w1, w21; csel x20, x20, x0, le: Valve's choice, or the default if its priority is higher */
+			if (log && code[j - 2] == 0xb9401001 && code[j - 1] == 0x6b15003f && code[j] == 0x9a80d294 && is_call(code[j - 10]) &&
+			    is_call(code[j - 4]) && correct_choice(&code[j - 10], &code[j - 4], log))
+				setenv("STEAM_COMPAT_TOOL_MAPPINGS", tools, 1);
 		}
 	}
 	return 1;
@@ -104,7 +184,7 @@ struct cpu *_Z17GetCPUInformationv(void)
 	pthread_once(&once, correct_cpu);
 	pthread_mutex_lock(&lock);
 	if (!done)
-		dl_iterate_phdr(add_nintendo_letters, &done);
+		dl_iterate_phdr(correct_client, &done);
 	pthread_mutex_unlock(&lock);
 	return cpu;
 }

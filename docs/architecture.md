@@ -161,7 +161,7 @@ Two profiles, switched in Steam's performance menu through steamos-manager. It a
 Mesa (Turnip Vulkan, Freedreno OpenGL), gamescope, PipeWire, InputPlumber, MangoHud, steamos-manager, scx, FEX, Steam ARM64, Proton, Lepton, systemd.
 
 - systemd starts gamescope with Steam in gaming mode (Big Picture) at boot. This is the only graphical session: no desktop environment and no display manager is installed.
-- Our Proton build is offered in Steam next to Valve's, per game or as the default. Nothing presets it, because it needs a runtime from Valve that Steam has to install first.
+- Our Proton build runs every x86 game, also one with a Linux version. `steam-preload` makes it Steam's default with a priority above Valve's choices for single games. Another version can be chosen per game. Android games, the ARM64 versions of Factorio and RimWorld, and ARM64 programs from outside of Steam run without it. Steam installs the runtime from Valve that it needs with the first game.
 - The gamepad reports its buttons by position. `steam-preload` tells Steam that they carry Nintendo's letters, so the right button selects and Steam shows the printed letters.
 - Variable refresh is Steam's own switch in the performance menu. The prepared Steam configuration turns it on. Steam's refresh rate slider at 60 Hz pauses it for a fixed rate.
 - Frame generation is a switch next to it, per game. gamescope searches the motion between two finished frames with the GPU's block matching, draws the one between them and shows the game's own half a frame time later. The frame limit and the overlay count both. `steam-preload` adds the switch to Steam's interface in memory.
@@ -242,7 +242,7 @@ Assemble, compress and check the image.
 - [ ] `scx_lavd` is active, and both profiles read back correctly after boot, resume and a switch in Steam
 - [ ] A Windows, a native ARM64 and an Android game start and play with sound and controls
 - [ ] While an Android game runs, port 5555 is closed to the network
-- [ ] Our Proton works as Steam's default tool
+- [ ] A game that has a Linux version starts with our Proton without any setting, and a shortcut to an ARM64 program without it
 - [ ] Internal storage is unchanged
 
 ### 7. Tuning on the Nova
