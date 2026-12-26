@@ -1,11 +1,13 @@
-/* Corrects what Steam's ARM client believes about the device: its processor, and the letters on its buttons. */
+/* Corrects what Steam's ARM client believes about the device, and gives its interface a switch for frame generation. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <errno.h>
 #include <glob.h>
 #include <link.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -105,4 +107,71 @@ struct cpu *_Z17GetCPUInformationv(void)
 		dl_iterate_phdr(add_nintendo_letters, &done);
 	pthread_mutex_unlock(&lock);
 	return cpu;
+}
+
+static const char *last(const char *text, const char *end, const char *wanted)
+{
+	size_t length = strlen(wanted);
+
+	while (end > text && strncmp(end, wanted, length))
+		end--;
+	return end;
+}
+
+/* Steam still saves a low latency mode per game but shows no switch for it, and sends gamescope only the setting for tearing */
+static FILE *add_frame_generation(FILE *script)
+{
+	static const char label[] = "`#QuickAccess_Tab_Perf_EnableVRR`", tearing[] = "setting:`gamescope_allow_tearing`";
+	static const char nothing[] = "null}";
+	const char *state, *hook, *slot, *component, *old_switch;
+	char *text = NULL, wanted[64];
+	size_t size = 0;
+	FILE *changed;
+
+	if (getdelim(&text, &size, '\0', script) < 0)
+		goto unchanged;
+	state = strstr(text, "}CreateSettingsUpdateRequest(");
+	hook = strstr(text, ".SetLowLatencyModeEnabled]}");
+	component = strstr(text, label);
+	old_switch = strstr(text, tearing);
+	if (!state || !hook || !component || !old_switch)
+		goto unchanged;
+
+	hook = last(text, hook, "function ") + strlen("function ");
+	snprintf(wanted, sizeof(wanted), "let[t,n]=%.*s();return %s", (int)strcspn(hook, "("), hook, nothing);
+	slot = strstr(text, wanted);
+	component = last(text, component, "(0,");
+	if (!slot || slot > old_switch || old_switch > state)
+		goto unchanged;
+	slot += strlen(wanted) - strlen(nothing);
+
+	changed = fdopen(memfd_create("steamui", MFD_CLOEXEC), "w+");
+	fwrite(text, 1, slot - text, changed);
+	fwrite(component, 1, strcspn(component, "{"), changed);
+	fputs("{available:!0,label:`Frame Generation`,checked:t,onChange:n})}", changed);
+	slot += strlen(nothing);
+	fwrite(slot, 1, old_switch - slot, changed);
+	fputs("setting:``", changed);
+	old_switch += strlen(tearing);
+	fwrite(old_switch, 1, state - old_switch, changed);
+	/* gamescope_allow_tearing, field 21009 of the settings message, as true or false */
+	fputs(";SteamClient.Settings.SetSetting(this.msgSettingsPerApp?.is_low_latency_mode_enabled?`iKEKAQ==`:`iKEKAA==`)", changed);
+	fputs(state, changed);
+	fclose(script);
+	script = changed;
+unchanged:
+	free(text);
+	rewind(script);
+	return script;
+}
+
+/* Steam's web helper reads the interface with this. The client also does, to check the files, and has to see the real ones. */
+FILE *fopen64(const char *path, const char *mode)
+{
+	FILE *(*original)(const char *, const char *) = (FILE * (*)(const char *, const char *)) dlsym(RTLD_NEXT, "fopen64");
+	FILE *file = original(path, mode);
+
+	if (file && !strcmp(program_invocation_short_name, "steamwebhelper") && strstr(path, "/steamui/chunk~") && strstr(path, ".js"))
+		return add_frame_generation(file);
+	return file;
 }

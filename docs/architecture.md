@@ -33,6 +33,7 @@ Out of scope: other devices, a desktop environment, installation to internal sto
 | Loading | Compressed read-only system, ext4 for games |
 | Memory | Compressed swap in RAM |
 | Uneven frame times | Variable refresh rate |
+| Low frame rates | A generated frame between every two, switched per game |
 | Input lag | gamescope directly on the display, LAVD, 120 Hz |
 | Menus over a running game | Games submit to a lower GPU priority than Steam |
 | Native games | ARM64 Linux games, emulators, Android games through Valve's Lepton |
@@ -163,6 +164,7 @@ Mesa (Turnip Vulkan, Freedreno OpenGL), gamescope, PipeWire, InputPlumber, Mango
 - Our Proton build is offered in Steam next to Valve's, per game or as the default. Nothing presets it, because it needs a runtime from Valve that Steam has to install first.
 - The gamepad reports its buttons by position. `steam-preload` tells Steam that they carry Nintendo's letters, so the right button selects and Steam shows the printed letters.
 - Variable refresh is Steam's own switch in the performance menu. The prepared Steam configuration turns it on.
+- Frame generation is a switch next to it, per game. gamescope searches the motion between two finished frames with the GPU's block matching, draws the one between them and shows the game's own half a frame time later. `steam-preload` adds the switch to Steam's interface in memory.
 - The session writes `FD_LOW_PRIORITY=1` to a file that Steam's launcher passes to games. Our Mesa then puts their work on a GPU ring that Steam's menus preempt.
 - Steam moves the mouse through X11. Xwayland forwards that to gamescope with libei.
 - `uv` installs Python versions into the user's home directory. The image has no Python of its own.
@@ -230,6 +232,7 @@ Assemble, compress and check the image.
 - [ ] The device boots straight into Steam's gaming mode without a keyboard
 - [ ] Display at 120 and 60 Hz, brightness, touch, no white flash at start and wake
 - [ ] Variable refresh follows the frame rate of a game, and Steam's switch turns it off and on
+- [ ] Frame generation doubles the frame rate of a game that has GPU time left, its switch keeps a value per game, and the log shows even frame times and no late frames
 - [ ] Buttons including the two on the back, sticks, triggers, rumble, gyro, stick LEDs
 - [ ] Speakers, headphones, internal and headset microphone
 - [ ] Wi-Fi with full throughput with power saving on and off, Bluetooth, USB, DisplayPort picture and sound
