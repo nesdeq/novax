@@ -23,7 +23,7 @@ On Linux you usually buy Lossless Scaling and hook it into your games. We had an
 | Shown on the screen | 87 fps |
 | GPU time per generated frame | 0.75 ms |
 
-For scale: all of our shaders together are smaller than the motion search in FSR's optical flow, and that is only one of its seven passes. [How it works and what we compared it with](docs/decisions.md#frame-generation)
+For scale: all of our shaders together are smaller than the motion search in FSR's optical flow, and that is only one of its seven passes. [How it works and what we compared it with](https://gist.github.com/7fbcdf324730928391916ab3e8030ae0)
 
 ## Why it is fast
 
@@ -35,7 +35,7 @@ Other distributions support dozens of devices. We support one and got a bit obse
 - **File systems:** the system is a read-only EROFS image compressed with zstd, and games are on ext4. We picked both from [Bootlin's SD card tests](https://bootlin.com/pub/conferences/2023/eoss/opdenacker-finding-best-block-filesystem/opdenacker-finding-best-block-filesystem.pdf).
 - **Configuration:** games run on the five large cores, Steam's menus have priority on the GPU, and swap is compressed RAM.
 
-We wrote down the reason for every choice in [docs/decisions.md](docs/decisions.md). The design is in [docs/architecture.md](docs/architecture.md).
+The whole design is in [docs/architecture.md](docs/architecture.md).
 
 ## Versions
 
