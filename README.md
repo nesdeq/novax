@@ -22,7 +22,8 @@ Writing a newer image to the same card keeps games, settings and logins.
 
 - **Power profiles:** Balanced and Performance, in Steam's performance menu.
 - **Variable refresh rate:** on by default. The switch is in the same menu, in the advanced view.
-- **Frame generation:** shows a calculated frame between every two of a game. The switch is in the same view and counts per game. It adds a little more than half a frame of delay and holds a game at 60 fps of its own.
+- **Fixed 60 Hz:** "Disable Frame Limit" turns the slider for the frame limit into one for the refresh rate. 120 Hz brings the variable refresh rate back.
+- **Frame generation:** shows a calculated frame between every two of a game. The switch is in the same view and counts per game. The frame limit and the overlay count both kinds, so a limit of 60 is 30 from the game. It adds a little more than half a frame of delay and holds a game at 60 fps of its own.
 - **Windows games:** novax's Proton is listed under Properties > Compatibility of a game.
 - **SSH and `sudo`:** `ssh deck@<IP address>`, password `deck`. Change it in Steam under Settings > Developer > Change User Password. root cannot log in.
 - **Python:** `uv python install 3.14` installs a version into your home directory.

@@ -6,6 +6,9 @@ second pass draws the picture halfway between them in the app's resolution. The
 generated frame takes the place of the app's own, which follows half an interval
 later. One that is not finished by then is dropped.
 
+A frame limit covers both, so the app gets every other turn. mangoapp gets the
+time of every flip as the app's frame time and shows the same rate.
+
 GAMESCOPE_ALLOW_TEARING turns it on where the display driver cannot tear, as
 does "gamescopectl frame_generation 1". The log scope frame_generation reports
 rates, GPU times and pacing every 10 seconds.
@@ -32,6 +35,28 @@ diff --git a/src/commit.h b/src/commit.h
  	uint64_t win_seq = 0;
  	struct wlr_surface *surf = nullptr;
  	std::vector<wlserver_presentation_feedback_ref> presentation_feedbacks;
+diff --git a/src/mangoapp.cpp b/src/mangoapp.cpp
+--- a/src/mangoapp.cpp
++++ b/src/mangoapp.cpp
+@@ -253,6 +253,9 @@
+         frametime = ( iter != s_LastFrameTimes.end() ) ? ulNow - iter->second : 0;
+         s_LastFrameTimes[ uMsgType ] = ulNow;
+     }
++    // With generated frames in between, every flip counts instead.
++    if ( uMsgType == k_uMangoappLegacyMsgType && g_bFrameGenerationActive )
++        return;
+     mangoapp_update( uint64_t(~0ull), frametime, uint64_t(~0ull), uMsgType );
+ }
+ 
+@@ -274,7 +277,7 @@
+         if ( last_frametime > vblanktime )
+             return;
+ 
+-		mangoapp_update( frametime, uint64_t(~0ull), uint64_t(~0ull) );
++		mangoapp_update( frametime, g_bFrameGenerationActive ? frametime : uint64_t(~0ull), uint64_t(~0ull) );
+ 
+         if ( cv_mangoapp_use_output_timing )
+         {
 diff --git a/src/meson.build b/src/meson.build
 --- a/src/meson.build
 +++ b/src/meson.build
@@ -761,14 +786,14 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
  static int g_nSteamCompMgrBaseTargetFPS = 0;
 +gamescope::ConVar<bool> cv_frame_generation( "frame_generation", false, "Show a generated frame between every two frames of the focused app." );
 +// The focused app's frames are being doubled.
-+static bool s_bFrameGenerationActive = false;
++std::atomic<bool> g_bFrameGenerationActive = false;
 +
 +static void set_frame_generation_active( bool bActive )
 +{
-+	if ( s_bFrameGenerationActive == bActive )
++	if ( g_bFrameGenerationActive == bActive )
 +		return;
 +
-+	s_bFrameGenerationActive = bActive;
++	g_bFrameGenerationActive = bActive;
 +	update_runtime_info();
 +}
 +
@@ -781,7 +806,7 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
  {
 -	uint32_t limiter_enabled = g_nSteamCompMgrTargetFPS != 0 ? 1 : 0;
 +	// Doubled frames need the app to wait for its turn, like limited ones.
-+	uint32_t limiter_enabled = g_nSteamCompMgrTargetFPS != 0 || s_bFrameGenerationActive ? 1 : 0;
++	uint32_t limiter_enabled = g_nSteamCompMgrTargetFPS != 0 || g_bFrameGenerationActive ? 1 : 0;
  
  	// The file is a legacy fallback for clients without gamescope_limiter.
  	wlserver_set_frame_limiter_state( limiter_enabled );
@@ -810,6 +835,15 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
  			}
  		}
  	}
+@@ -7810,7 +7825,7 @@
+ 	{
+ 		if ( g_nSteamCompMgrTargetFPS && bShouldLimitFPS && nRefreshHz > nTargetFPS )
+ 		{
+-			int nVblankDivisor = nRefreshHz / nTargetFPS;
++			int nVblankDivisor = nRefreshHz / nTargetFPS * ( g_bFrameGenerationActive ? 2 : 1 );
+ 
+ 			if ( vblank_idx / nVblankDivisor == s_ulPrevVBlankIdx / nVblankDivisor )
+ 				bSendCallback = false;
 @@ -8301,6 +8316,8 @@
  	if ( ev->atom == ctx->atoms.gamescopeAllowTearing )
  	{
@@ -819,16 +853,18 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
  	}
  	if ( ev->atom == ctx->atoms.gamescopeSteamMaxHeight )
  	{
-@@ -8926,6 +8943,20 @@
+@@ -8924,8 +8941,22 @@
+ {
+ 	return g_nSteamCompMgrTargetFPS && steamcompmgr_window_should_limit_fps( w )
  		? g_SteamCompMgrLimitedAppRefreshCycle : g_SteamCompMgrAppRefreshCycle;
- }
- 
++}
++
 +// Half of the shortest time the window's frames can take, limited or not.
 +static uint64_t shortest_generated_lead( steamcompmgr_win_t *w )
 +{
 +	return std::max( window_refresh_cycle( w ) / 2, g_SteamCompMgrAppRefreshCycle );
-+}
-+
+ }
+ 
 +// VRR has no vblank to wait for, so wake in time for a scanout at ulTarget.
 +static void schedule_vrr_present( uint64_t ulTarget )
 +{
@@ -852,8 +888,8 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 -	}
 +	schedule_vrr_present( target );
  	return true;
- }
- 
++}
++
 +static LogScope s_FrameGenerationLog( "frame_generation" );
 +
 +// What frame generation did since the last report.
@@ -903,8 +939,8 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 +{
 +	return std::find_if( w->commit_queue.begin(), w->commit_queue.end(),
 +		[ulCommitID]( const auto &commit ) { return commit->commitID == ulCommitID; } );
-+}
-+
+ }
+ 
 +enum class GeneratedState
 +{
 +	Absent,
@@ -974,7 +1010,7 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 +		s_FrameGenerationStats.ulGeneration += (*selected)->present_time - (*std::next( selected ))->present_time;
 +		schedule_vrr_present( (*selected)->predicted_present_time + (*selected)->ulGeneratedLead );
 +	}
-+	if ( s_bFrameGenerationActive && GetFocusForWindow( w ) )
++	if ( g_bFrameGenerationActive && GetFocusForWindow( w ) )
 +		count_shown_frame( **selected, now );
 +
  	// Window just got a new available commit, determine if that's worth a repaint
@@ -1009,7 +1045,7 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
  	// commits that were not ready to be presented based on their display timing.
  	static std::vector< CommitDoneEntry_t > commits_before_their_time;
  	commits_before_their_time.clear();
-@@ -9078,24 +9223,22 @@
+@@ -9078,30 +9223,28 @@
  	uint64_t now = get_time_in_nanos();
  
  	// very fast loop yes
@@ -1032,18 +1068,26 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
  
 -		// Only pace windows the FPS limiter covers.
 -		const bool entry_vblank = vblank && steamcompmgr_should_vblank_window( entry_win, vblank_idx, now );
+-
+-		if (entry.fifo && (!entry_vblank || fifo_win_seqs.count(entry.winSeq) > 0))
 +		const GeneratedState eGenerated = check_generated_frame( entry_win, entry, pDoneCommits->listCommitsDone, now );
 +		if ( eGenerated == GeneratedState::Pending )
+ 		{
+ 			commits_before_their_time.push_back( entry );
+ 			continue;
+ 		}
+ 
++		// Only pace windows the FPS limiter covers. A generated frame and the app's own share one turn.
++		const bool entry_vblank = vblank && ( eGenerated == GeneratedState::Shown || steamcompmgr_should_vblank_window( entry_win, vblank_idx, now ) );
++
++		if (entry.fifo && (!entry_vblank || fifo_win_seqs.count(entry.winSeq) > 0))
 +		{
 +			commits_before_their_time.push_back( entry );
 +			continue;
 +		}
- 
-+		// Only pace windows the FPS limiter covers. It counts a generated frame and the app's own as one.
-+		const bool entry_vblank = vblank && ( eGenerated == GeneratedState::Shown || steamcompmgr_should_vblank_window( entry_win, vblank_idx, now ) );
 +
- 		if (entry.fifo && (!entry_vblank || fifo_win_seqs.count(entry.winSeq) > 0))
- 		{
+ 		const auto result = handle_done_commit( entry_win, entry, now );
+ 		if ( result == gamescope::CommitQueue::SelectionResult::Blocked )
  			commits_before_their_time.push_back( entry );
 @@ -9109,58 +9252,31 @@
  			fifo_win_seqs.insert(entry.winSeq);
@@ -1122,10 +1166,12 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
  }
  
  gamescope::ConVar<bool> cv_mangoapp_use_output_timing{ "mangoapp_use_output_timing", true };
-@@ -9327,6 +9443,117 @@
+@@ -9325,8 +9441,123 @@
+ 	imageFlags.bTransferDst = true;
+ 	imageFlags.bFlippable = !GetBackend()->UsesModifiers() || GetBackend()->SupportsFormat( pLike->drmFormat() );
  	return GetPooledImage( w->overrideBlitImages, w->uNextOverrideBlitImage, pLike->width(), pLike->height(), pLike->drmFormat(), imageFlags, "override blit" );
- }
- 
++}
++
 +static PooledImage_t *GetGeneratedImage( steamcompmgr_win_t *w, CVulkanTexture *pLike )
 +{
 +	CVulkanTexture::createFlags imageFlags;
@@ -1135,8 +1181,8 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 +	return GetPooledImage( w->generatedImages, w->uNextGeneratedImage, pLike->width(), pLike->height(), pLike->drmFormat(), imageFlags, "generated" );
 +}
 +
-+// Longest time between two frames that still get one in between. Below 15 fps doubling does not reach 30 fps, where motion begins to look continuous.
-+static constexpr uint64_t k_ulMaxGeneratedInterval = 1'000'000'000ul / 15;
++// Motion begins to look continuous at 30 fps, so doubling to less than that is not worth it.
++static constexpr int k_nMinGeneratedFPS = 30;
 +
 +// Puts a generated frame before the app's frame that just finished. From then on the generated one stands in for it towards the app.
 +static void generate_frame_before( steamcompmgr_win_t *w, uint64_t ulCommitID, const std::shared_ptr<CommitDoneList_t> &pDoneCommits )
@@ -1151,6 +1197,7 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 +		return;
 +
 +	const bool bSuitable = !commit.is_steam && !w->isSteamStreamingClient && !ColorspaceIsHDR( commit.colorspace() ) &&
++		( !g_nSteamCompMgrTargetFPS || g_nSteamCompMgrTargetFPS >= k_nMinGeneratedFPS ) &&
 +		vulkan_can_generate_frames( commit.vulkanTex.get() );
 +	set_frame_generation_active( bSuitable );
 +	if ( !bSuitable )
@@ -1162,7 +1209,10 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 +		return;
 +
 +	const uint64_t ulInterval = commit.present_time - (*previous)->present_time;
-+	if ( ulInterval > k_ulMaxGeneratedInterval )
++	// A limited app gets its next image half a turn earlier after a frame without a generated one, so the gap after that is longer.
++	const uint64_t ulLongestInterval = std::max( 2 * 1'000'000'000ul / k_nMinGeneratedFPS, window_refresh_cycle( w ) * 3 / 2 );
++	// One refresh late is fine.
++	if ( ulInterval > ulLongestInterval + g_SteamCompMgrAppRefreshCycle )
 +	{
 +		w->ulFrameInterval = 0;
 +		return;
@@ -1216,8 +1266,8 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 +	if ( !eventFd.second )
 +		vulkan_wait( *oSeqNo, true );
 +	generated->Signal();
-+}
-+
+ }
+ 
 +static void generate_frames( const std::shared_ptr<CommitDoneList_t> &pDoneCommits, std::function<steamcompmgr_win_t *( uint64_t )> find_window )
 +{
 +	// Not under the lock, a generated commit can finish at once and joins the list.
@@ -1240,6 +1290,28 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
  static std::optional<VulkanTimelinePoint_t> GetBufferWait( PooledImage_t &image, const std::shared_ptr<gamescope::CAcquireTimelinePoint> &pAcquirePoint, struct wlr_buffer *pBuffer )
  {
  	if ( pAcquirePoint )
+@@ -11654,6 +11885,10 @@
+ 
+ 					g_SteamCompMgrLimitedAppRefreshCycle = g_SteamCompMgrAppRefreshCycle * nVblankDivisor;
+ 				}
++
++				// The limit counts the generated frames too, so the app gets every other turn.
++				if ( g_bFrameGenerationActive )
++					g_SteamCompMgrLimitedAppRefreshCycle *= 2;
+ 			}
+ 		}
+ 
+diff --git a/src/steamcompmgr.hpp b/src/steamcompmgr.hpp
+--- a/src/steamcompmgr.hpp
++++ b/src/steamcompmgr.hpp
+@@ -185,6 +185,7 @@
+ struct wlserver_x11_surface_info *lookup_x11_surface_info_from_xid( gamescope_xwayland_server_t *xwayland_server, uint32_t xid );
+ 
+ extern gamescope::VBlankTime g_SteamCompMgrVBlankTime;
++extern std::atomic<bool> g_bFrameGenerationActive;
+ extern pid_t focusWindow_pid;
+ extern std::atomic<std::shared_ptr<std::string>> focusWindow_engine;
+ 
 diff --git a/src/steamcompmgr_shared.hpp b/src/steamcompmgr_shared.hpp
 --- a/src/steamcompmgr_shared.hpp
 +++ b/src/steamcompmgr_shared.hpp

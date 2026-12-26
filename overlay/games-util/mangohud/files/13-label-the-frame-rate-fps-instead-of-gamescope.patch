@@ -1,0 +1,18 @@
+Subject: [PATCH] overlay: label the frame rate FPS instead of GAMESCOPE
+
+mangoapp always shows its own name there. In the horizontal layout it pushed
+the battery's power and time off a screen 1280 pixels wide.
+---
+diff --git a/src/overlay.h b/src/overlay.h
+--- a/src/overlay.h
++++ b/src/overlay.h
+@@ -112,7 +112,8 @@
+
+    auto& en = params->enabled;
+
+-   if (en[OVERLAY_PARAM_ENABLED_hide_engine_names]) {
++   // mangoapp cannot know a game's engine, its own name would only take up space
++   if (engine == EngineTypes::GAMESCOPE || en[OVERLAY_PARAM_ENABLED_hide_engine_names]) {
+       en[OVERLAY_PARAM_ENABLED_hide_fps_superscript] = true;
+       return "FPS";
+    }

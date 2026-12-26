@@ -1,0 +1,33 @@
+Subject: [PATCH] steamcompmgr: follow the refresh rate slider under VRR
+
+Under VRR no refresh switch was allowed, so Steam's refresh rate slider did
+nothing. A refresh-only request now switches the mode as it does without VRR. A
+slower mode is a fixed rate, so VRR rests until the fastest one is back. Frame
+limits still leave the mode alone.
+
+---
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -1565,7 +1565,9 @@
+ 
+ bool steamcompmgr_window_should_refresh_switch( steamcompmgr_win_t *w )
+ {
+-	if ( GetBackend()->GetCurrentConnector() && GetBackend()->GetCurrentConnector()->IsVRRActive() )
++	// Under VRR a frame limit needs no slower mode, only a refresh-only request asks for one.
++	if ( GetBackend()->GetCurrentConnector() && GetBackend()->GetCurrentConnector()->IsVRRActive() &&
++		 g_nCombinedAppRefreshCycleChangeFPS[ GetBackend()->GetScreenType() ] )
+ 		return false;
+ 
+ 	if ( g_bChangeDynamicRefreshBasedOnGameOpenRatherThanActive )
+@@ -3816,6 +3818,10 @@
+ 		{
+ 			GetBackend()->HackTemporarySetDynamicRefresh( nTargetRefreshHz );
+ 		}
++
++		// A slower mode is a fixed rate the user asked for, VRR would leave it.
++		if ( g_nDynamicRefreshHz && g_nDynamicRefreshHz != int( rates[ rates.size() - 1 ] ) )
++			frameInfo.allowVRR = false;
+ 	}
+ 
+ 	bool bDoMuraCompensation = is_mura_correction_enabled() && frameInfo.layers.count() && frameInfo.layers.count() < k_nMaxLayers && cv_paint_mura_plane;
