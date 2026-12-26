@@ -23,7 +23,7 @@ On Linux you usually buy Lossless Scaling and hook it into your games. We had an
 | Shown on the screen | 87 fps |
 | GPU time per generated frame | 0.75 ms |
 
-For scale: all of our shaders together are smaller than the motion search in FSR's optical flow, and that is only one of its seven passes. [How it works and what we compared it with](https://gist.github.com/7fbcdf324730928391916ab3e8030ae0)
+For scale: all of our shaders together are smaller than the motion search in FSR's optical flow, and that is only one of its seven passes. [How it works and what we compared it with](https://gist.github.com/922524e6dbf004865b5f2ec6ddd4bdc6)
 
 ## Why it is fast
 
