@@ -4,7 +4,7 @@
 
 novax turns the Retroid Pocket Nova into a Steam handheld. It boots from an SD card into Steam's gaming mode and runs Windows, Linux and Android games. Android stays on the internal storage in case you ever miss it.
 
-It is the fastest image you can put on a Nova and gets the highest frame rate in every game. We're biased, but we also built our own GPU-accelerated frame generation for the Adreno 740, so we think we've earned it.
+It is the fastest image you can put on a Nova and gets the highest frame rate in every game. We're biased, but we also **built our own GPU-accelerated frame generation for the Adreno 740**, so we think we've earned it.
 
 | Hardware | |
 |---|---|
