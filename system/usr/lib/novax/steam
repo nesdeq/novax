@@ -28,6 +28,9 @@ find "$steam/compatibilitytools.d" -lname '/usr/share/steam/compatibilitytools.d
 # Without this file a login may fail
 touch "$steam/config/SteamAppData.vdf"
 
+# With this file Steam's switch for its ARM64 client is on, and this always starts that client
+touch "$steam/.steam-enable-steamrtarm64-client"
+
 # Games load Steam's overlay from bin64/../steamrtarm64, so bin64 has to lead to an existing directory
 ln -sfn ../.local/share/Steam/steamrtarm64 "$HOME/.steam/bin64"
 
