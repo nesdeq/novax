@@ -62,7 +62,7 @@ fi
 
 # Up to 3, e2fsck has repaired everything it found.
 log=$(e2fsck -p "$data" 2>&1) || (($? < 4)) || log=$(e2fsck -y "$data" 2>&1) || (($? < 4))
-mount -o noatime "$data" /home
+mount -o noatime,discard "$data" /home
 
 mkdir -p /home/.novax/{var,etc,etc-work}
 chmod 700 /home/.novax
