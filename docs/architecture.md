@@ -266,4 +266,4 @@ Build the update on the device, then rebuild everything from a clean state.
 **Gate**
 - [ ] The image is built only from pinned inputs, starting from an empty build root
 - [ ] An update from the previous image works, and a broken update rolls back by itself
-- [ ] Before any public release: redistribution rights for Steam, Proton and the firmware are confirmed, or those parts are downloaded on first boot
+- [ ] The release page has the complete image and its checksum, and the tag names the commit in the image's `BUILD_ID`
