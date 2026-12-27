@@ -1,0 +1,64 @@
+Subject: [PATCH] hexagonrpcd: Wait for the sensor process to start
+
+The audio DSP announces itself 65 to 75 ms before its sensor process is up,
+and answers an attempt to attach to it with AEE_EBADITEM until then. The
+server ended after that one answer, which left the sensors off until the next
+start of the DSP. Try again every 100 ms, as Qualcomm's daemon does.
+
+The DSP's answer is the return value and leaves errno alone, so print it
+instead of an unrelated system error.
+---
+diff --git a/hexagonrpcd/aee_error.h b/hexagonrpcd/aee_error.h
+--- a/hexagonrpcd/aee_error.h
++++ b/hexagonrpcd/aee_error.h
+@@ -83,6 +83,9 @@
+ #define AEE_ECPUEXCEPTION	48
+ #define AEE_EREADONLY		49
+
++/* The DSP adds this to the numbers of its own errors. */
++#define DSP_AEE_EOFFSET		0x80000400
++
+ extern const char *aee_strerror[];
+
+ #endif
+diff --git a/hexagonrpcd/rpcd.c b/hexagonrpcd/rpcd.c
+--- a/hexagonrpcd/rpcd.c
++++ b/hexagonrpcd/rpcd.c
+@@ -409,6 +409,18 @@
+ 	return ret;
+ }
+
++/* The DSP is up before its sensor process and refuses to attach to it until then. */
++static int attach_sensors(int fd)
++{
++	int ret;
++
++	// Qualcomm's daemon waits this long between two attempts.
++	while ((ret = ioctl(fd, FASTRPC_IOCTL_INIT_ATTACH_SNS, NULL)) == (int) (DSP_AEE_EOFFSET + AEE_EBADITEM))
++		usleep(100000);
++
++	return ret;
++}
++
+ int main(int argc, char* argv[])
+ {
+ 	char *fastrpc_node = NULL;
+@@ -479,13 +491,16 @@
+ 	}
+
+ 	if (attach_sns)
+-		ret = ioctl(fd, FASTRPC_IOCTL_INIT_ATTACH_SNS, NULL);
++		ret = attach_sensors(fd);
+ 	else if (create_shell != NULL)
+ 		ret = create_shell_pd(fd, create_shell);
+ 	else
+ 		ret = ioctl(fd, FASTRPC_IOCTL_INIT_ATTACH, NULL);
+ 	if (ret) {
+-		fprintf(stderr, "Could not attach to FastRPC node: %s\n", strerror(errno));
++		if (ret == -1)
++			fprintf(stderr, "Could not attach to FastRPC node: %s\n", strerror(errno));
++		else
++			fprintf(stderr, "Could not attach to FastRPC node: DSP error 0x%x\n", ret);
+ 		goto err_close_dev;
+ 	}
+
