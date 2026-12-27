@@ -8,23 +8,21 @@ trap 'printf "%s\n" "$log" "novax: the system cannot start (line $LINENO)" >&2' 
 
 slot_size=8GiB
 
-data_partition() { # The partitions are 1 boot, 2 system A, 3 system B, 4 data
-	local partition
-	for partition in "$disk/${disk##*/}"*; do
-		[[ $(< "$partition/partition") != 4 ]] || echo "/dev/${partition##*/}"
-	done
+partition() { # NAME. Read from the table, because the kernel learns the names of new partitions only at the next start
+	sfdisk --dump "$disk" 2>/dev/null | sed -n "s/ .*name=\"$1\".*//p"
 }
 
 create_partitions() {
-	local device=/dev/${disk##*/}
+	# A card with a new image has two partitions. Any other table is not ours to change.
+	(($(partition '.*' | wc -l) == 2))
 	local edit=(sfdisk --quiet --force --no-reread --no-tell-kernel --wipe never --wipe-partitions never)
-	"${edit[@]}" --relocate gpt-bak-std "$device"
-	"${edit[@]}" --partno 2 "$device" <<< ", $slot_size"
-	"${edit[@]}" --append "$device" <<- EOF
+	"${edit[@]}" --relocate gpt-bak-std "$disk"
+	"${edit[@]}" --partno 2 "$disk" <<< ", $slot_size"
+	"${edit[@]}" --append "$disk" <<- EOF
 		name=novax-system-b, size=$slot_size
 		name=novax-data
 	EOF
-	partx --update "$device"
+	partx --update "$disk"
 }
 
 formatted() { # A damaged or unreadable file system counts too: e2fsck repairs it from the second superblock or stops the start
@@ -46,13 +44,14 @@ mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
 [[ -e /dev/fd ]] || ln -s /proc/self/fd /dev/fd
 
 disk=$(readlink -f "/sys/dev/block/$(mountpoint -d /)/..")
-data=$(data_partition)
+disk=/dev/${disk##*/}
+data=$(partition novax-data)
 
 if ! formatted; then
-	exec {bar}> >(exec /usr/lib/novax/progress "Preparing the memory card")
+	exec {bar}> >(exec /usr/lib/novax/progress "Preparing the storage")
 	if [[ ! $data ]]; then
 		log=$(create_partitions 2>&1)
-		data=$(data_partition)
+		data=$(partition novax-data)
 	fi
 	# The file system survives when a new image is written to the card. For a factory reset it gets another label.
 	formatted || log=$(format_data 2>&1)
@@ -63,6 +62,8 @@ fi
 # Up to 3, e2fsck has repaired everything it found.
 log=$(e2fsck -p "$data" 2>&1) || (($? < 4)) || log=$(e2fsck -y "$data" 2>&1) || (($? < 4))
 mount -o noatime,discard "$data" /home
+# Not in /etc/fstab: a card and the internal storage can both have a partition of this name
+mount -o ro,umask=0022 "$(partition novax-boot)" /boot || :
 
 mkdir -p /home/.novax/{var,etc,etc-work}
 chmod 700 /home/.novax

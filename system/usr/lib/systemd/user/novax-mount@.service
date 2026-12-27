@@ -1,5 +1,5 @@
 [Unit]
-Description=USB drive %i
+Description=Drive with games %i
 BindsTo=dev-%i.device
 After=dev-%i.device
 

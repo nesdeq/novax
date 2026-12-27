@@ -1,0 +1,39 @@
+Subject: [PATCH] scsi: ufs: recover a failed clock gating hibern8 enter
+
+When the idle link failed to enter hibern8, ufshcd_gate_work() only
+marked the clocks as on. Outside of power management the error handler
+then resets the host. During a suspend nobody does, and every later
+request times out.
+
+Recover the link in that case, and leave clock gating off until the next
+start, so that the same failure cannot repeat.
+
+After PortareOS 1009 by gh123man and NovaDeck 1086, without their
+diagnostics.
+---
+diff --git a/drivers/ufs/core/ufshcd.c b/drivers/ufs/core/ufshcd.c
+--- a/drivers/ufs/core/ufshcd.c
++++ b/drivers/ufs/core/ufshcd.c
+@@ -2097,11 +2097,21 @@ static void ufshcd_gate_work(struct work_struct *work)
+ 	if (ufshcd_can_hibern8_during_gating(hba)) {
+ 		ret = ufshcd_uic_hibern8_enter(hba);
+ 		if (ret) {
+-			hba->clk_gating.state = CLKS_ON;
+ 			dev_err(hba->dev, "%s: hibern8 enter failed %d\n",
+ 					__func__, ret);
++			scoped_guard(spinlock_irqsave, &hba->clk_gating.lock) {
++				hba->clk_gating.state = CLKS_ON;
++				/* Same as writing 0 to clkgate_enable */
++				if (hba->clk_gating.is_enabled) {
++					hba->clk_gating.active_reqs++;
++					hba->clk_gating.is_enabled = false;
++				}
++			}
+ 			trace_ufshcd_clk_gating(hba,
+ 						hba->clk_gating.state);
++			/* A broken link already has the error handler on its way */
++			if (!ufshcd_is_link_broken(hba))
++				ufshcd_link_recovery(hba);
+ 			return;
+ 		}
+ 		ufshcd_set_link_hibern8(hba);

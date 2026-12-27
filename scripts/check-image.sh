@@ -1,5 +1,5 @@
 #!/bin/bash
-# check-image.sh VERSION: puts the finished image on a virtual card, runs the first start and a reflash, and starts the system in a container.
+# check-image.sh VERSION: puts the finished image on a virtual card, runs the first start, a reflash and a start from internal storage, and starts the system in a container.
 set -euo pipefail
 
 version=$1
@@ -9,6 +9,7 @@ kernel=$work/root/var/tmp/kernel/out
 image=$work/novax-$version.img
 check=$work/check
 card=$check/card.img
+internal=$check/internal.img
 system=$check/system
 data=$check/data
 machine=novax-check
@@ -34,12 +35,12 @@ flash() {
     dd if="$image" of="$card" bs=1M conv=notrunc status=none
     loop=$(losetup --find --show --partscan "$card")
 }
-start() { # The image's own init, which ends in a harmless program instead of systemd
+start() { # PARTITION. The image's own init, which ends by naming the partition mounted at /boot instead of starting systemd
     unshare --mount --pid --fork bash -euc '
         mount --options ro "$1" "$2"
         mount --rbind /dev "$2/dev"
-        mount --bind "$2/usr/bin/true" "$2/usr/lib/systemd/systemd"
-        exec chroot "$2" /usr/lib/novax/init' - "${loop}p2" "$system"
+        mount --bind "$2/usr/bin/findmnt" "$2/usr/lib/systemd/systemd"
+        exec chroot "$2" /usr/lib/novax/init --noheadings --output SOURCE /boot' - "$1" "$system"
 }
 
 rm -rf "$check"
@@ -48,7 +49,7 @@ truncate --size=32G "$card"
 
 echo "First start"
 flash
-start
+[[ $(start "${loop}p2") == "${loop}p1" ]] || fail "the first start"
 sfdisk --verify --quiet "$loop" || fail "partition table"
 [[ $(sfdisk --dump "$loop" | awk -F'"' '/name=/ { print $2 }' | xargs) == "novax-boot novax-system-a novax-system-b novax-data" ]] ||
     fail "partitions"
@@ -60,16 +61,38 @@ mount "${loop}p4" "$data"
 echo kept >"$data/kept"
 detach
 
+echo "Internal storage"
+truncate --size=32G "$internal"
+loop=$(losetup --find --show --partscan --sector-size 4096 "$internal")
+# As on the Nova: larger sectors, and partitions of the vendor in front
+sfdisk --quiet "$loop" <<<$'label: gpt\nname=vendor-a, size=64MiB\nname=vendor-b, size=64MiB\nname=novax-boot, size=256MiB\nname=novax-system-a, size=8GiB\nname=novax-system-b, size=8GiB\nname=novax-data'
+dd if=/dev/urandom of="${loop}p1" bs=1M count=64 status=none
+dd if=/dev/urandom of="${loop}p2" bs=1M count=64 status=none
+mkfs.vfat "${loop}p3" >/dev/null
+read -r first sectors < <(partx --show --noheadings --raw --output START,SECTORS --nr 2 "$image")
+dd if="$image" of="${loop}p4" bs=1M iflag=skip_bytes,count_bytes skip=$((first * 512)) count=$((sectors * 512)) status=none
+state() { sfdisk --dump "$loop" && sha256sum "${loop}p1" "${loop}p2"; }
+before=$(state)
+[[ $(start "${loop}p4") == "${loop}p3" ]] || fail "a start from internal storage"
+[[ $(e2label "${loop}p6") == novax-data ]] || fail "the data partition on internal storage"
+[[ $(state) == "$before" ]] || fail "a start changed the vendor's part of the internal storage"
+sfdisk --quiet --delete "$loop" 6
+before=$(state)
+! start "${loop}p4" &>/dev/null || fail "a start without a data partition on internal storage"
+[[ $(state) == "$before" ]] || fail "a start without a data partition changed the internal storage"
+detach
+rm "$internal"
+
 echo "Reflash"
 flash
-start
+[[ $(start "${loop}p2") == "${loop}p1" ]] || fail "a start after a new image"
 mount "${loop}p4" "$data"
 [[ $(<"$data/kept") == kept ]] || fail "a new image removed the data"
 
 echo "Damaged data partition"
 umount "$data"
 dd if=/dev/zero of="${loop}p4" bs=1024 seek=1 count=1 conv=notrunc status=none # The first superblock
-start
+[[ $(start "${loop}p2") == "${loop}p1" ]] || fail "a start with a damaged superblock"
 mount "${loop}p4" "$data"
 [[ $(<"$data/kept") == kept ]] || fail "a damaged superblock removed the data"
 

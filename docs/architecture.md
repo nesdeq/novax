@@ -21,7 +21,7 @@ Every package is compiled with the flags below, except these, which only exist a
 - Wine Mono, Wine Gecko and Xalia, which Proton contains
 - OpenABL and the vendor boot chain, which are already on the device and stay unchanged
 
-Out of scope: other devices, a desktop environment, installation to internal storage.
+Out of scope: other devices, a desktop environment, an installer for internal storage.
 
 ## What limits games, and the answer to it
 
@@ -43,13 +43,13 @@ Out of scope: other devices, a desktop environment, installation to internal sto
 ### Boot
 
 ```
-vendor firmware > OpenABL (internal storage) > SD card: boot entry > kernel > /usr/lib/novax/init > systemd > gamescope + Steam
+vendor firmware > OpenABL (internal storage) > boot entry (SD card) > kernel > /usr/lib/novax/init > systemd > gamescope + Steam
 ```
 
-- OpenABL 1.2 or later reads the boot entry from the SD card. No U-Boot, GRUB or initramfs.
+- OpenABL 1.2 or later reads the boot entry from the SD card. If internal storage has one as well, that comes first. No U-Boot, GRUB or initramfs.
 - The boot entry names the Nova device tree, so OpenABL's *Device model* setting is not needed.
-- SD, EROFS, ext4 and display drivers are built into the kernel. The DSP loader is a module, because it needs firmware from the root filesystem.
-- `/usr/lib/novax/init` runs before systemd: it creates the data partition on the first start, checks and mounts it, and puts `/var` and the changes to `/etc` in place.
+- SD, UFS, EROFS, ext4 and display drivers are built into the kernel. The DSP loader is a module, because it needs firmware from the root filesystem.
+- `/usr/lib/novax/init` runs before systemd: it creates the data partition on the first start, checks and mounts it, and puts `/boot`, `/var` and the changes to `/etc` in place.
 
 ```
 title      novax
@@ -66,16 +66,18 @@ options    root=PARTUUID=<uuid> rootfstype=erofs rootwait ro init=/usr/lib/novax
 
 | Number | Partition | Format | Contents |
 |---|---|---|---|
-| 1 | boot | FAT32 | Kernel, device tree and boot entry |
-| 2 | system A | EROFS | Read-only system |
-| 3 | system B | none | Reserved for the update in step 8 |
-| 4 | data | ext4 with case-insensitive folders | `/home`, `/var` and changes to `/etc` |
+| 1 | `novax-boot` | FAT32 | Kernel, device tree and boot entry |
+| 2 | `novax-system-a` | EROFS | Read-only system |
+| 3 | `novax-system-b` | none | Reserved for the update in step 8 |
+| 4 | `novax-data` | ext4 with case-insensitive folders | `/home`, `/var` and changes to `/etc` |
 
 The image contains partitions 1 and 2. The first start creates 3 and 4 and fills the card. Writing a new image to the card keeps the data partition.
 
+The system finds its partitions by name on the disk it started from, so the same four also work behind the vendor's on internal storage. It creates partitions only on a card with a new image.
+
 Steam runs as the user `deck` with the default password `deck`, which works for SSH and `sudo` from the first start. root cannot log in. Steam's developer mode is on by default, because Steam changes the password there.
 
-Steam calls programs named `steamos-*` for what a SteamOS device does outside of Steam, such as setting the password, formatting a USB drive or a factory reset. `system/usr/bin` holds this system's versions. A factory reset gives the data partition another label, and the next start formats it.
+Steam calls programs named `steamos-*` for what a SteamOS device does outside of Steam, such as setting the password, formatting a USB drive or card, or a factory reset. `system/usr/bin` holds this system's versions. A factory reset gives the data partition another label, and the next start formats it.
 
 EROFS was the fastest read-only filesystem and ext4 the best all-round writable one in [Bootlin's SD card tests](https://bootlin.com/pub/conferences/2023/eoss/opdenacker-finding-best-block-filesystem/opdenacker-finding-best-block-filesystem.pdf). Case-insensitive folders serve Windows games.
 
@@ -222,6 +224,7 @@ Assemble, compress and check the image.
 - [ ] The system partition mounts, and its services start in a container without failures that are not caused by missing Nova hardware
 - [ ] Boot entry, kernel, device tree and partition IDs match
 - [ ] The first start creates system B and a data partition that fills a larger disk, and a reflash keeps the data
+- [ ] A start from internal storage uses our partitions there and changes none of the vendor's
 - [ ] The image contains no keys, Steam logins or build-machine details
 - [ ] `deck` can log in over SSH and use `sudo` with the default password, Steam can change it, and root cannot log in
 - [ ] The device tree names every input device that InputPlumber waits for
@@ -243,7 +246,7 @@ Assemble, compress and check the image.
 - [ ] A Windows, a native ARM64 and an Android game start and play with sound and controls
 - [ ] While an Android game runs, port 5555 is closed to the network
 - [ ] A game that has a Linux version starts with our Proton without any setting, and a shortcut to an ARM64 program without it
-- [ ] Internal storage is unchanged
+- [ ] Internal storage is unchanged after a start from the card
 
 ### 7. Tuning on the Nova
 

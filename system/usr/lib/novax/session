@@ -9,7 +9,7 @@ setup=$XDG_RUNTIME_DIR/steamos-oobe-image
 # Games of a session that ended without closing them
 systemctl --user stop 'app-steam-app*.scope'
 
-# .steam appears once everything is on the card, so it marks a complete copy
+# .steam appears once everything is written, so it marks a complete copy
 if [[ ! -e $HOME/.steam ]]; then
 	used() { df --block-size=1 --output=used "$HOME" | tail -n 1; }
 	mkdir -p "$HOME/.local/share"

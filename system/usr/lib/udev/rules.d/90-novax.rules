@@ -3,12 +3,17 @@ ACTION=="remove", GOTO="novax_end"
 # Keeps the system responsive while a game downloads to the card
 SUBSYSTEM=="block", KERNEL=="mmcblk[0-9]", ATTR{queue/scheduler}="bfq"
 
-# USB drives with games
-SUBSYSTEM=="block", SUBSYSTEMS=="usb", ENV{ID_FS_USAGE}=="filesystem", ENV{SYSTEMD_USER_WANTS}+="novax-mount@%k.service"
+# USB drives and cards with games, but no card with a system
+SUBSYSTEM=="block", SUBSYSTEMS=="usb|mmc", ENV{ID_FS_USAGE}=="filesystem", ENV{ID_PART_ENTRY_NAME}!="novax-*", \
+  ENV{SYSTEMD_USER_WANTS}+="novax-mount@%k.service"
+# Like /home: a card that doesn't learn of deleted files gets slow
+SUBSYSTEM=="block", KERNEL=="mmcblk*", ENV{UDISKS_MOUNT_OPTIONS_EXT4_DEFAULTS}="errors=remount-ro,noatime,discard", \
+  ENV{UDISKS_MOUNT_OPTIONS_EXT4_ALLOW}="errors=remount-ro,discard"
 
 SUBSYSTEM=="platform", KERNEL=="a600000.usb", ATTR{power/control}="auto"
-# The internal storage is not used: power it off when idle, together with its PHY
-SUBSYSTEM=="platform", KERNEL=="1d84000.ufshc", TEST=="rpm_lvl", ATTR{rpm_lvl}="5"
+# Without a system on it the internal storage is not used: power it off when idle, together with its PHY
+SUBSYSTEM=="platform", KERNEL=="1d84000.ufshc", TEST=="rpm_lvl", \
+  PROGRAM=="/usr/bin/findmnt --noheadings --output SOURCE /", RESULT=="/dev/mmcblk*", ATTR{rpm_lvl}="5"
 # Turns the fan's supply off together with the fan, also in sleep
 SUBSYSTEM=="hwmon", ATTR{name}=="pwmfan", ATTR{pwm1_enable}="3"
 

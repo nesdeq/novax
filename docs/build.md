@@ -31,7 +31,7 @@ limactl shell --workdir / novax-builder -- sudo "$PWD/scripts/<script>"
 | `build-steam.sh` | Steam client, as its own updater installs it |
 | `build-proton.sh` | Proton with the patches in `proton/patches` |
 | `build-image.sh <version>` | `/srv/novax/novax-<version>.img.xz` and its checksum |
-| `check-image.sh <version>` | First start, reflash and services of the image, tested on a virtual card |
+| `check-image.sh <version>` | First start, reflash and services of the image, tested on a virtual card, and a start from virtual internal storage |
 
 Copy the image out of the VM:
 

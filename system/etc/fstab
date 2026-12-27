@@ -1,2 +1,0 @@
-# /usr/lib/novax/init mounts the data partition
-PARTLABEL=novax-boot /boot vfat ro,nofail,umask=0022 0 0

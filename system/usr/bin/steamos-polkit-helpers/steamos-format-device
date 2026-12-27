@@ -1,5 +1,5 @@
 #!/bin/bash
-# steamos-format-device --device DEVICE [--label LABEL]: turns a USB drive into one file system for games.
+# steamos-format-device --device DEVICE [--label LABEL]: turns a USB drive or card into one file system for games.
 set -euo pipefail
 ((EUID == 0)) || exec pkexec --disable-internal-agent /usr/bin/steamos-polkit-helpers/steamos-format-device "$@"
 
@@ -14,11 +14,17 @@ done
 
 # A link could lead somewhere else after the check
 device=$(readlink -f "$device" || true)
-# Android's internal storage has names like a USB drive
-if [[ ! $device =~ ^/dev/sd[a-z]+$ || $(lsblk --nodeps --noheadings --output TYPE,TRAN "$device" | xargs) != "disk usb" ]]; then
-	echo "steamos-format-device: not a USB drive: $device" >&2
+# The internal storage has names like a USB drive
+if [[ ! $device =~ ^/dev/(sd[a-z]+|mmcblk[0-9]+)$ ||
+	! $(lsblk --nodeps --noheadings --output TYPE,TRAN "$device" | xargs) =~ ^disk\ (usb|mmc)$ ]]; then
+	echo "steamos-format-device: not a USB drive or card: $device" >&2
 	exit 19
 fi
+if [[ $(findmnt --noheadings --output SOURCE /) == "$device"* ]]; then
+	echo "steamos-format-device: the system runs from $device" >&2
+	exit 19
+fi
+[[ $device == *[0-9] ]] && partition=${device}p1 || partition=${device}1
 
 mounts() { # COMMAND UNIT
 	systemctl --user --machine=deck@ "$1" "novax-mount@$2.service"
@@ -30,6 +36,6 @@ sfdisk --quiet --wipe always --wipe-partitions always "$device" <<- EOF
 	type=linux
 EOF
 udevadm settle
-mkfs.ext4 -q -F -L "$label" -O casefold -T huge -m 0 -E root_owner=1000:1000 "${device}1"
+mkfs.ext4 -q -F -L "$label" -O casefold -T huge -m 0 -E root_owner=1000:1000 "$partition"
 udevadm settle
-mounts start "${device##*/}1"
+mounts start "${partition##*/}"
