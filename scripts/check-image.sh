@@ -69,7 +69,7 @@ sfdisk --quiet "$loop" <<<$'label: gpt\nname=vendor-a, size=64MiB\nname=vendor-b
 dd if=/dev/urandom of="${loop}p1" bs=1M count=64 status=none
 dd if=/dev/urandom of="${loop}p2" bs=1M count=64 status=none
 mkfs.vfat "${loop}p3" >/dev/null
-read -r first sectors < <(partx --show --noheadings --raw --output START,SECTORS --nr 2 "$image")
+read -r first sectors < <(partx --show --noheadings --output START,SECTORS --nr 2 "$image")
 dd if="$image" of="${loop}p4" bs=1M iflag=skip_bytes,count_bytes skip=$((first * 512)) count=$((sectors * 512)) status=none
 state() { sfdisk --dump "$loop" && sha256sum "${loop}p1" "${loop}p2"; }
 before=$(state)
