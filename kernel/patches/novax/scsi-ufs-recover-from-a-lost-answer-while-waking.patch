@@ -1,0 +1,76 @@
+Subject: [PATCH] scsi: ufs: recover from a lost answer while waking
+
+The driver has one tag for its own commands. When one of them timed out
+during a suspend or resume, ufshcd_eh_timed_out() recovered the link
+while that command still held the tag. The recovery's NOP OUT then
+failed with -ENOMEM, the host stayed in UFSHCD_STATE_ERROR, and every
+later request failed.
+
+End the command first and leave the recovery to its sender. Resume
+ignored a failed BKOPS query, so it resets the host now. The timeout
+handler may still hold the request when the sender tries again, so wait
+for the tag.
+
+Same problem as in
+https://lore.kernel.org/linux-scsi/20261113111202.3551341-2-stanleyjhu@google.com/
+---
+diff --git a/drivers/ufs/core/ufshcd.c b/drivers/ufs/core/ufshcd.c
+--- a/drivers/ufs/core/ufshcd.c
++++ b/drivers/ufs/core/ufshcd.c
+@@ -3375,15 +3375,12 @@
+
+ static struct scsi_cmnd *ufshcd_get_dev_mgmt_cmd(struct ufs_hba *hba)
+ {
+-	/*
+-	 * The caller must hold this lock to guarantee that the NOWAIT
+-	 * allocation will succeed.
+-	 */
++	/* Only the timeout handler can hold the tag without this lock, and only briefly */
+ 	lockdep_assert_held(&hba->dev_cmd.lock);
+
+ 	return scsi_get_internal_cmd(
+ 		hba->host->pseudo_sdev, DMA_TO_DEVICE,
+-		BLK_MQ_REQ_RESERVED | BLK_MQ_REQ_NOWAIT);
++		BLK_MQ_REQ_RESERVED);
+ }
+
+ static void ufshcd_put_dev_mgmt_cmd(struct scsi_cmnd *cmd)
+@@ -9669,6 +9666,18 @@
+ 		return SCSI_EH_NOT_HANDLED;
+ 	}
+
++	/* The link recovery needs the tag that a device management command holds */
++	if (!hba->mcq_enabled && !ufshcd_is_scsi_cmd(scmd)) {
++		const int tag = scsi_cmd_to_rq(scmd)->tag;
++
++		if (ufshcd_clear_outstanding_reqs(hba, BIT(tag))) {
++			ufshcd_clear_cmd(hba, tag);
++			set_host_byte(scmd, DID_TIME_OUT);
++			scsi_done(scmd);
++		}
++		return SCSI_EH_DONE;
++	}
++
+ 	/*
+ 	 * Handle the timeout directly to prevent a deadlock between
+ 	 * ufshcd_set_dev_pwr_mode() and ufshcd_err_handler().
+@@ -10639,12 +10648,16 @@
+
+ 	if (ufshcd_keep_autobkops_enabled_except_suspend(hba))
+ 		ufshcd_enable_auto_bkops(hba);
+-	else
++	else if (ufshcd_bkops_ctrl(hba)) {
+ 		/*
+ 		 * If BKOPs operations are urgently needed at this moment then
+-		 * keep auto-bkops enabled or else disable it.
++		 * keep auto-bkops enabled or else disable it. A device that
++		 * doesn't answer that needs a reset.
+ 		 */
+-		ufshcd_bkops_ctrl(hba);
++		ret = ufshcd_reset_and_restore(hba);
++		if (ret)
++			goto vendor_suspend;
++	}
+
+ 	if (hba->ee_usr_mask)
+ 		ufshcd_write_ee_control(hba);

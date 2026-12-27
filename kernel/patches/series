@@ -103,6 +103,7 @@ pocknix/1010-scsi-ufs-qcom-keep-mphy-powered-on-hibern8-park.patch  # The link l
 novadeck/1085-scsi-ufs-qcom-power-the-phy-back-on-only-if-it-was-powered-off.patch  # Completes 1010 for a link that changes its state in between
 portare/1011-scsi-ufs-hold-clk-gating-across-system-pm.patch  # The link could go idle while the device was going to sleep, which broke it
 novax/1086-scsi-ufs-recover-a-failed-clock-gating-hibern8-enter.patch  # A link that failed to go idle stayed broken, and with it the whole system
+novax/scsi-ufs-recover-from-a-lost-answer-while-waking.patch  # One lost answer of the storage chip while waking left the storage off until reboot
 novadeck/1087-phy-qcom-qmp-ufs-sm8550-power-the-qref-clock-buffer.patch  # The link's clock had no power of its own when waking, novax/rpnova names the supply
 novadeck/1089-scsi-ufs-qcom-check-for-the-phy-before-powering-up-the-host.patch  # A start too early cut the power of the running storage chip
 
