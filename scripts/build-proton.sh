@@ -111,4 +111,4 @@ doubled=$(find "$prefix" | sort --ignore-case | uniq --ignore-case --all-repeate
 [[ ! $doubled ]] || { echo "paths in two spellings:"$'\n'"$doubled" >&2; exit 1; }
 rm -r "$prefix"
 
-mv"$tool" "$work/proton/novax-proton"
+mv "$tool" "$work/proton/novax-proton"
