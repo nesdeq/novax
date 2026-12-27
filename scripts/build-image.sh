@@ -115,7 +115,7 @@ mkfs.vfat --invariant -F 32 -s 4 -n NOVAX --offset $((boot_start * mib / 512)) "
 mmd -i "$fat" ::loader ::loader/entries ::novax "::novax/$version"
 mcopy -i "$fat" "$kernel"/{Image,"$dtb"} "::novax/$version"
 mcopy -i "$fat" - "::loader/entries/novax-$version.conf" <<EOF
-title      novax
+title      novax $version
 version    $version
 sort-key   novax
 linux      /novax/$version/Image

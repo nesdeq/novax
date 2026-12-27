@@ -52,7 +52,7 @@ vendor firmware > OpenABL (internal storage) > boot entry (SD card) > kernel > /
 - `/usr/lib/novax/init` runs before systemd: it creates the data partition on the first start, checks and mounts it, and puts `/boot`, `/var` and the changes to `/etc` in place.
 
 ```
-title      novax
+title      novax <version>
 version    <version>
 sort-key   novax
 linux      /novax/<version>/Image
