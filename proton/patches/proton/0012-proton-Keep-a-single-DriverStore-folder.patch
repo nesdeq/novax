@@ -1,0 +1,64 @@
+Subject: [PATCH] proton: Keep a single DriverStore folder
+
+The default prefix has system32/DriverStore/FileRepository, but this script
+wrote driverstore/filerepository. That is the same folder only while drive_c
+ignores case. It doesn't if Steam's cloud put a save there before the first
+start, because ext4 takes the flag for empty folders only, or if Steam moved
+the game to another drive. Steam then stops the next move at the second folder
+with "Can't overwrite existing file".
+
+Use the name of the default prefix, and join or rename the folders of existing
+prefixes.
+---
+diff --git a/proton b/proton
+--- a/proton
++++ b/proton
+@@ -558,13 +558,26 @@ def get_replace_reg_value(file, key, name, new_value=None):
+
+     return old_value
+
+-def remove_file_and_empty_parent_dirs(path):
+-    if file_exists(path, follow_symlinks=False):
+-        os.remove(path)
+-        parent = os.path.dirname(path)
+-        while len(os.listdir(parent)) == 0:
+-            os.rmdir(parent)
+-            parent = os.path.dirname(parent)
++def fix_dir_case(parent, name):
++    """Turns other spellings of an existing folder's name into this one."""
++    dst = os.path.join(parent, name)
++    for entry in os.listdir(parent):
++        if entry == name or entry.lower() != name.lower():
++            continue
++        src = os.path.join(parent, entry)
++        if os.path.samefile(src, dst):
++            # Where case is ignored, a direct rename does nothing.
++            os.rename(src, dst + ".tmp")
++            os.rename(dst + ".tmp", dst)
++            continue
++        for src_dir, _, files in os.walk(src):
++            dst_dir = src_dir.replace(src, dst, 1)
++            makedirs(dst_dir)
++            for file_ in files:
++                dst_file = os.path.join(dst_dir, file_)
++                if not file_exists(dst_file, follow_symlinks=False):
++                    os.rename(os.path.join(src_dir, file_), dst_file)
++        shutil.rmtree(src)
+
+ class Proton:
+     def __init__(self, base_dir):
+@@ -1273,10 +1286,11 @@ class CompatData:
+                                  track_file=tracked_files,
+                                  link_debug=True)
+
+-                remove_file_and_empty_parent_dirs(os.path.join(self.prefix_dir,
+-                                                               "drive_c/windows/system32/DriverStore/FileRepository/igd_faux.inf_1/igdext64.dll"))
+-                intc_store = "drive_c/windows/system32/driverstore/filerepository/igd_faux.inf_1"
++                system32 = self.prefix_dir + "drive_c/windows/system32"
++                intc_store = "drive_c/windows/system32/DriverStore/FileRepository/igd_faux.inf_1"
+                 makedirs(os.path.join(self.prefix_dir, intc_store))
++                fix_dir_case(system32, "DriverStore")
++                fix_dir_case(system32 + "/DriverStore", "FileRepository")
+                 try_copy(g_proton.arch_pe_dir("wine/igdext", False) + "igdext64.dll",
+                          intc_store,
+                          optional=True,

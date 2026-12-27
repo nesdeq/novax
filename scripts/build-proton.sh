@@ -98,4 +98,17 @@ for file in files/bin-arm64/{wine,wineserver} files/share/{fex-emu/Config.json,d
     [[ -s $tool/$file ]] || { echo "$file is missing" >&2; exit 1; }
 done
 python3 -B "$fixes/prereqs.py" --check-wine-gameinput "$tool/files/lib/wine/aarch64-windows/gameinput.dll"
-mv "$tool" "$work/proton/novax-proton"
+
+# A first start on a file system that tells upper from lower case. Steam can't move a game with a path in two spellings.
+prefix=$work/proton/prefix
+rm -rf "$prefix"
+mkdir "$prefix"
+podman run --rm --network=none --volume "$tool:/tool:ro" --volume "$prefix:/prefix" --env HOME=/tmp \
+    --env STEAM_COMPAT_DATA_PATH=/prefix --env STEAM_COMPAT_CLIENT_INSTALL_PATH=/steam "$image" \
+    /tool/proton waitforexitandrun cmd.exe /c exit
+[[ -e $prefix/pfx/drive_c/windows/system32/DriverStore/FileRepository ]] || { echo "the first start made no DriverStore" >&2; exit 1; }
+doubled=$(find "$prefix" | sort --ignore-case | uniq --ignore-case --all-repeated)
+[[ ! $doubled ]] || { echo "paths in two spellings:"$'\n'"$doubled" >&2; exit 1; }
+rm -r "$prefix"
+
+mv"$tool" "$work/proton/novax-proton"
