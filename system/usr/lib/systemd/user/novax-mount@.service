@@ -2,6 +2,8 @@
 Description=Drive with games %i
 BindsTo=dev-%i.device
 After=dev-%i.device
+# The start of default.target would cancel the mount of a drive that is there from the beginning
+IgnoreOnIsolate=yes
 
 [Service]
 Type=oneshot
