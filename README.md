@@ -39,7 +39,7 @@ The whole design is in [docs/architecture.md](docs/architecture.md).
 
 ## Versions
 
-| novax 0.1.13 | |
+| novax 0.1.14 | |
 |---|---|
 | Kernel | Linux 7.4, scx_lavd 1.1.5 |
 | Graphics | Mesa 26.3.2 (Turnip), gamescope 3.17.4, MangoHud 0.8.4 |
