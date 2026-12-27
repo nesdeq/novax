@@ -1,0 +1,26 @@
+Subject: [PATCH] wlserver: open the display of an Xwayland only once
+
+When the session ends, wlroots starts the Xwaylands that got SIGTERM again. A
+new one that gets only the SIGHUP after it reports itself ready and then aborts.
+gamescope answers the report with XOpenDisplay() while it holds its lock. It
+owns the listening socket itself, so the connection is accepted, nobody ever
+answers, and gamescope hangs until it is killed.
+
+The connection to a restarted Xwayland has no use: the compositor keeps the
+first one and ends when that breaks.
+
+---
+diff --git a/src/wlserver.cpp b/src/wlserver.cpp
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -351,6 +351,10 @@
+
+ void gamescope_xwayland_server_t::on_xwayland_ready(void *data)
+ {
++	// wlroots restarts an Xwayland that ended, but the compositor only uses the first connection.
++	if (xwayland_ready)
++		return;
++
+ 	xwayland_ready = true;
+
+ 	if (!xwayland_server->options.no_touch_pointer_emulation)
