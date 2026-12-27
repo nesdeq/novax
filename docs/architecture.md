@@ -163,6 +163,7 @@ Two profiles, switched in Steam's performance menu through steamos-manager. It a
 Mesa (Turnip Vulkan, Freedreno OpenGL), gamescope, PipeWire, InputPlumber, MangoHud, steamos-manager, scx, FEX, Steam ARM64, Proton, Lepton, systemd.
 
 - systemd starts gamescope with Steam in gaming mode (Big Picture) at boot. This is the only graphical session: no desktop environment and no display manager is installed.
+- A bar on the text console covers the seconds until Steam has a window. gamescope leaves the console running until its first picture. Then every start plays the movie that Valve shows only at the first one, through Steam's own folder for replaced movies.
 - Our Proton build runs every x86 game, also one with a Linux version. `steam-preload` makes it Steam's default with a priority above Valve's choices for single games. Another version can be chosen per game. Android games, the ARM64 versions of Factorio and RimWorld, and ARM64 programs from outside of Steam run without it. Steam installs the runtime from Valve that it needs with the first game.
 - The gamepad reports its buttons by position. `steam-preload` tells Steam that they carry Nintendo's letters, so the right button selects and Steam shows the printed letters.
 - Variable refresh is Steam's own switch in the performance menu. The prepared Steam configuration turns it on. Steam's refresh rate slider at 60 Hz pauses it for a fixed rate.

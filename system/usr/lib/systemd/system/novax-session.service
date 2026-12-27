@@ -19,7 +19,6 @@ RestartMaxDelaySec=30
 TTYPath=/dev/tty1
 TTYReset=yes
 TTYVHangup=yes
-TTYVTDisallocate=yes
 StandardInput=tty-fail
 StandardOutput=journal
 UtmpIdentifier=tty1

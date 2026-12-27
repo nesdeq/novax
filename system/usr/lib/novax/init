@@ -70,4 +70,7 @@ chmod 700 /home/.novax
 mount --bind /home/.novax/var /var
 mount -t overlay -o lowerdir=/etc,upperdir=/home/.novax/etc,workdir=/home/.novax/etc-work overlay /etc
 
+# Its input never ends. The session takes the console away from it and shows its own bar
+/usr/lib/novax/progress "Starting" <> <(:) 2>/dev/null &
+
 exec /usr/lib/systemd/systemd "$@"

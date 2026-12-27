@@ -70,8 +70,10 @@ export LEPTON_ENV_FD_LOW_PRIORITY=1
 
 rm -f "$STEAMOS_STEAM_REBOOT_SENTINEL" "$STEAMOS_STEAM_SHUTDOWN_SENTINEL"
 systemctl --user start novax-gaming.target
-gamescope --steam --backend drm --rt --xwayland-count 2 --mangoapp --prefer-output '*,DSI-1' \
-	--default-touch-mode 4 --hide-cursor-delay 3000 --fade-out-duration 200 -- /usr/lib/novax/steam || true
+# With its first picture gamescope closes descriptor 3, which ends the bar
+GAMESCOPE_SPLASH_FD=3 gamescope --steam --backend drm --rt --xwayland-count 2 --mangoapp --prefer-output '*,DSI-1' \
+	--default-touch-mode 4 --hide-cursor-delay 3000 --fade-out-duration 200 -- /usr/lib/novax/steam 3>&1 >&2 |
+	/usr/lib/novax/progress "Starting" || true
 systemctl --user stop novax-gaming.target
 
 if [[ -e $STEAMOS_STEAM_REBOOT_SENTINEL ]]; then

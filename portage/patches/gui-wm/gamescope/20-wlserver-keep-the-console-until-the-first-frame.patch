@@ -1,0 +1,86 @@
+Subject: [PATCH] wlserver: keep the console until the first frame
+
+gamescope shows its first frame when its client has a window, which takes
+seconds with Steam. Until then the screen has the console's last picture, but
+logind has switched the console to graphics mode, so a progress bar on it stands
+still. With GAMESCOPE_SPLASH_FD the console stays in text mode until the first
+frame. gamescope then closes that descriptor, so that whoever draws can stop.
+
+---
+--- a/src/Backends/DRMBackend.cpp
++++ b/src/Backends/DRMBackend.cpp
+@@ -5960,7 +5960,10 @@
+ 				}
+
+ 				if (drm->flags & DRM_MODE_ATOMIC_ALLOW_MODESET)
++				{
+ 					drm_update_screen_disabled( drm );
++					wlsession_release_console();
++				}
+ 			}
+
+ 			// Update the draw time
+--- a/src/wlserver.cpp
++++ b/src/wlserver.cpp
+@@ -13,6 +13,8 @@
+ #include <sys/eventfd.h>
+
+ #include <linux/input-event-codes.h>
++#include <linux/kd.h>
++#include <sys/ioctl.h>
+
+ #include <X11/extensions/XTest.h>
+ #include <xkbcommon/xkbcommon.h>
+@@ -2012,6 +2014,33 @@
+ 	return server && server->get_output() == output;
+ }
+
++#if HAVE_SESSION
++static int s_nSplashFd = -1;
++
++static void wlsession_keep_console()
++{
++	const char *pszSplashFd = getenv( "GAMESCOPE_SPLASH_FD" );
++	if ( !pszSplashFd )
++		return;
++
++	s_nSplashFd = atoi( pszSplashFd );
++	fcntl( s_nSplashFd, F_SETFD, FD_CLOEXEC );
++	unsetenv( "GAMESCOPE_SPLASH_FD" );
++	// logind has switched to graphics mode, in which the console no longer draws.
++	ioctl( STDIN_FILENO, KDSETMODE, KD_TEXT );
++}
++
++void wlsession_release_console()
++{
++	if ( s_nSplashFd == -1 )
++		return;
++
++	ioctl( STDIN_FILENO, KDSETMODE, KD_GRAPHICS );
++	close( s_nSplashFd );
++	s_nSplashFd = -1;
++}
++#endif
++
+ bool wlsession_init( void ) {
+ 	static bool s_bInitted = false;
+ 	if ( s_bInitted )
+@@ -2046,6 +2075,8 @@
+
+ 	wlserver.session_active.notify = handle_session_active;
+ 	wl_signal_add( &wlserver.wlr.session->events.active, &wlserver.session_active );
++
++	wlsession_keep_console();
+ #endif
+
+ 	s_bInitted = true;
+--- a/src/wlserver.hpp
++++ b/src/wlserver.hpp
+@@ -278,6 +278,7 @@
+ bool wlsession_init( void );
+ int wlsession_open_kms( const char *device_name );
+ void wlsession_close_kms();
++void wlsession_release_console();
+
+ bool wlserver_init( void );
+
