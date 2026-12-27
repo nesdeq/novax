@@ -11,9 +11,6 @@ SUBSYSTEM=="block", KERNEL=="mmcblk*", ENV{UDISKS_MOUNT_OPTIONS_EXT4_DEFAULTS}="
   ENV{UDISKS_MOUNT_OPTIONS_EXT4_ALLOW}="errors=remount-ro,discard"
 
 SUBSYSTEM=="platform", KERNEL=="a600000.usb", ATTR{power/control}="auto"
-# Without a system on it the internal storage is not used: power it off when idle, together with its PHY
-SUBSYSTEM=="platform", KERNEL=="1d84000.ufshc", TEST=="rpm_lvl", \
-  PROGRAM=="/usr/bin/findmnt --noheadings --output SOURCE /", RESULT=="/dev/mmcblk*", ATTR{rpm_lvl}="5"
 # Turns the fan's supply off together with the fan, also in sleep
 SUBSYSTEM=="hwmon", ATTR{name}=="pwmfan", ATTR{pwm1_enable}="3"
 
