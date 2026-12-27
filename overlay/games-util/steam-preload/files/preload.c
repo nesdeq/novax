@@ -128,13 +128,26 @@ static int correct_choice(uint32_t *choice, uint32_t *call, uint32_t *log)
 	       replace(call, 0x94000000 | ((jump - call) & 0x3ffffff));
 }
 
+#define VARIABLE "STEAM_COMPAT_TOOL_MAPPINGS="
+
 /* App, priority and tool. From priority 250 on, the default (app 0) overrides Valve's choice for a game and its Linux version. */
-static const char tools[] =
-	"0 250 novax-proton,"
+static char tools[] =
+	/* In place of the first app's 0, so that the variable is empty until correct_client() writes it */
+	VARIABLE "\0"
+	" 250 novax-proton,"
 	/* Parts of Proton that only exist for Linux: BattlEye, EasyAntiCheat, Voice Files, Contrib */
 	"1161040 250 native,1826330 250 native,3086180 250 native,4862110 250 native,"
 	/* RimWorld has an ARM64 version, but Valve's choice does not show it */
 	"294100 250 steamrt4-any";
+
+/* The environment may only change while Steam has no other threads. Steam's own putenv() reports every use. */
+__attribute__((constructor)) static void reserve_tools(void)
+{
+	int (*original)(char *) = (int (*)(char *)) dlsym(RTLD_NEXT, "putenv");
+
+	if (!strcmp(program_invocation_short_name, "steam"))
+		original(tools);
+}
 
 static int correct_client(struct dl_phdr_info *module, size_t size, void *done)
 {
@@ -168,7 +181,7 @@ static int correct_client(struct dl_phdr_info *module, size_t size, void *done)
 			/* ldr w1, [x0, #16]; cmp w1, w21; csel x20, x20, x0, le: Valve's choice, or the default if its priority is higher */
 			if (log && code[j - 2] == 0xb9401001 && code[j - 1] == 0x6b15003f && code[j] == 0x9a80d294 && is_call(code[j - 10]) &&
 			    is_call(code[j - 4]) && correct_choice(&code[j - 10], &code[j - 4], log))
-				setenv("STEAM_COMPAT_TOOL_MAPPINGS", tools, 1);
+				tools[strlen(VARIABLE)] = '0';
 		}
 	}
 	return 1;
@@ -214,7 +227,7 @@ static FILE *add_frame_generation(FILE *script)
 	hook = strstr(text, ".SetLowLatencyModeEnabled]}");
 	component = strstr(text, label);
 	old_switch = strstr(text, tearing);
-	if (!state || !hook || !component || !old_switch)
+	if (!state || !hook || !component || !old_switch || !strstr(text, "async WaitForServicesInitialized()"))
 		goto unchanged;
 
 	hook = last(text, hook, "function ") + strlen("function ");
@@ -234,8 +247,9 @@ static FILE *add_frame_generation(FILE *script)
 	fputs("setting:``", changed);
 	old_switch += strlen(tearing);
 	fwrite(old_switch, 1, state - old_switch, changed);
-	/* gamescope_allow_tearing, field 21009 of the settings message, as true or false */
-	fputs(";SteamClient.Settings.SetSetting(this.msgSettingsPerApp?.is_low_latency_mode_enabled?`iKEKAQ==`:`iKEKAA==`)", changed);
+	/* gamescope_allow_tearing, field 21009 of the settings message, as true or false, once the login has loaded the user's settings */
+	fputs(";App.WaitForServicesInitialized().then(()=>SteamClient.Settings.SetSetting(this.msgSettingsPerApp?.is_low_latency_mode_enabled?`iKEKAQ==`:`iKEKAA==`))",
+	      changed);
 	fputs(state, changed);
 	fclose(script);
 	script = changed;
