@@ -194,5 +194,6 @@ novax/media-iris-set-capture-up-again-after-a-restart.patch  # With 1123 a video
 novax/drm-msm-dpu-count-halved-lines-in-the-halved-clock.patch  # Wrong refresh range on a monitor with YUV 4:2:0
 novax/leds-htr3212-shut-down-while-dark.patch  # The stick LEDs' chips ran although nothing lights them
 novax/qcom-hv-haptics-sleep-while-waiting-and-report-errors.patch  # A rumble kept a core busy at its start, and errors were lost
+novax/qcom-hv-haptics-wait-for-the-whole-brake.patch  # A stop at medium strength reset the motor while it was still braking
 novax/arm64-clear-the-emulation-flags-on-exec.patch  # Native programs started by a game got input events in the wrong size
 novax/arm64-unaligned-atomics-without-torn-or-lost-writes.patch  # 0505 could apply half of an operation, apply it twice or drop it

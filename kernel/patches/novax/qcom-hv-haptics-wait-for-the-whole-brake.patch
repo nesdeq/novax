@@ -1,0 +1,25 @@
+Subject: [PATCH] input: qcom-hv-haptics: wait for the whole brake
+
+The driver waits for the length of the brake pattern and one more period
+until the supply turns off. The closed-loop brake takes longer than its
+pattern: with 1.5 periods the supply was on for up to 24 ms, but the
+driver gave up after 18 ms, logged "poll HPWR_DISABLED failed" and reset
+the motor while it was still braking.
+
+Allow for the longest pattern that the hardware can hold. The wait still
+ends as soon as the supply is off.
+---
+diff --git a/drivers/input/misc/qcom-hv-haptics.c b/drivers/input/misc/qcom-hv-haptics.c
+--- a/drivers/input/misc/qcom-hv-haptics.c
++++ b/drivers/input/misc/qcom-hv-haptics.c
+@@ -2046,7 +2046,9 @@ static int haptics_wait_brake_complete(struct haptics_chip *chip)
+ 	t_lra_us = (chip->config.cl_t_lra_us) ?
+ 		chip->config.cl_t_lra_us : chip->config.t_lra_us;
+
+-	brake_length_us = get_brake_play_length_us(play->brake, t_lra_us);
++	/* A closed-loop brake outlasts its own pattern, so allow for the longest one */
++	brake_length_us = max_t(u32, get_brake_play_length_us(play->brake, t_lra_us),
++			BRAKE_SAMPLE_COUNT * t_lra_us / 2);
+
+ 	/* add a cycle to give some margin for brake synchronization */
+ 	brake_length_us += t_lra_us;
