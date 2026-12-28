@@ -195,13 +195,13 @@ steam_sets --current-password <<<$'deck\nsecond' || fail "Steam cannot change th
 login deck second true || fail "the new password does not work"
 
 echo "Gamepad"
-names=$(awk '/^ *evdev:/ { wanted = 1 } wanted && sub(/^ *name: /, "") { print; wanted = 0 }' \
+inputs=$(awk '/^ *evdev:/ { wanted = 1 } wanted && sub(/^ *name: /, "") { print; wanted = 0 }' \
     "$system/usr/share/inputplumber/devices/50-retroid_pocket_nova.yaml")
-[[ $names ]] || fail "InputPlumber's profile names no input device"
-while read -r name; do
-    grep --quiet --text --fixed-strings "$name" "$kernel/qcs8550-retroidpocket-rpnova.dtb" ||
-        fail "InputPlumber waits for '$name', which the device tree does not name"
-done <<<"$names"
+[[ $inputs ]] || fail "InputPlumber's profile names no input device"
+while read -r input; do
+    grep --quiet --text --fixed-strings "$input" "$kernel/qcs8550-retroidpocket-rpnova.dtb" ||
+        fail "InputPlumber waits for '$input', which the device tree does not name"
+done <<<"$inputs"
 
 ((failed == 0)) && echo "novax-$version.img passes"
 exit "$failed"
