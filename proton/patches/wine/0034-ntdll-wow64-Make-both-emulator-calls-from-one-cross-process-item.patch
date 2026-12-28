@@ -1,0 +1,81 @@
+Subject: [PATCH] ntdll, wow64: Make both emulator calls from one cross-process item
+
+A process that changes the memory of another one queues an item before and
+one after the change. The emulator takes a lock in the first call and
+releases it in the second. Two threads of the target can each take one of
+the items, and an item in between may need the lock itself: the target
+hangs.
+
+Make both calls from the later item.
+
+---
+diff --git a/dlls/ntdll/signal_arm64ec.c b/dlls/ntdll/signal_arm64ec.c
+--- a/dlls/ntdll/signal_arm64ec.c
++++ b/dlls/ntdll/signal_arm64ec.c
+@@ -1098,22 +1098,23 @@
+         switch (entry->id)
+         {
+         case CrossProcessPreVirtualAlloc:
++        case CrossProcessPreVirtualFree:
++        case CrossProcessPreVirtualProtect:
++            break;  /* the emulator holds a lock from the first call to the second, so the later item makes both */
+         case CrossProcessPostVirtualAlloc:
+             if (!pNotifyMemoryAlloc) break;
+-            pNotifyMemoryAlloc( (void *)entry->addr, entry->size, entry->args[0], entry->args[1],
+-                                entry->id == CrossProcessPostVirtualAlloc, entry->args[2] );
++            pNotifyMemoryAlloc( (void *)entry->addr, entry->size, entry->args[0], entry->args[1], FALSE, 0 );
++            pNotifyMemoryAlloc( (void *)entry->addr, entry->size, entry->args[0], entry->args[1], TRUE, entry->args[2] );
+             break;
+-        case CrossProcessPreVirtualFree:
+         case CrossProcessPostVirtualFree:
+             if (!pNotifyMemoryFree) break;
+-            pNotifyMemoryFree( (void *)entry->addr, entry->size, entry->args[0],
+-                               entry->id == CrossProcessPostVirtualFree, entry->args[1] );
++            pNotifyMemoryFree( (void *)entry->addr, entry->size, entry->args[0], FALSE, 0 );
++            pNotifyMemoryFree( (void *)entry->addr, entry->size, entry->args[0], TRUE, entry->args[1] );
+             break;
+-        case CrossProcessPreVirtualProtect:
+         case CrossProcessPostVirtualProtect:
+             if (!pNotifyMemoryProtect) break;
+-            pNotifyMemoryProtect( (void *)entry->addr, entry->size, entry->args[0],
+-                                  entry->id == CrossProcessPostVirtualProtect, entry->args[1] );
++            pNotifyMemoryProtect( (void *)entry->addr, entry->size, entry->args[0], FALSE, 0 );
++            pNotifyMemoryProtect( (void *)entry->addr, entry->size, entry->args[0], TRUE, entry->args[1] );
+             break;
+         case CrossProcessFlushCache:
+             if (!pBTCpu64FlushInstructionCache) break;
+diff --git a/dlls/wow64/syscall.c b/dlls/wow64/syscall.c
+--- a/dlls/wow64/syscall.c
++++ b/dlls/wow64/syscall.c
+@@ -1432,22 +1432,23 @@
+         switch (entry->id)
+         {
+         case CrossProcessPreVirtualAlloc:
++        case CrossProcessPreVirtualFree:
++        case CrossProcessPreVirtualProtect:
++            break;  /* the emulator holds a lock from the first call to the second, so the later item makes both */
+         case CrossProcessPostVirtualAlloc:
+             if (!pBTCpuNotifyMemoryAlloc) break;
+-            pBTCpuNotifyMemoryAlloc( (void *)entry->addr, entry->size, entry->args[0], entry->args[1],
+-                                     entry->id == CrossProcessPostVirtualAlloc, entry->args[2] );
++            pBTCpuNotifyMemoryAlloc( (void *)entry->addr, entry->size, entry->args[0], entry->args[1], FALSE, 0 );
++            pBTCpuNotifyMemoryAlloc( (void *)entry->addr, entry->size, entry->args[0], entry->args[1], TRUE, entry->args[2] );
+             break;
+-        case CrossProcessPreVirtualFree:
+         case CrossProcessPostVirtualFree:
+             if (!pBTCpuNotifyMemoryFree) break;
+-            pBTCpuNotifyMemoryFree( (void *)entry->addr, entry->size, entry->args[0],
+-                                     entry->id == CrossProcessPostVirtualFree, entry->args[1] );
++            pBTCpuNotifyMemoryFree( (void *)entry->addr, entry->size, entry->args[0], FALSE, 0 );
++            pBTCpuNotifyMemoryFree( (void *)entry->addr, entry->size, entry->args[0], TRUE, entry->args[1] );
+             break;
+-        case CrossProcessPreVirtualProtect:
+         case CrossProcessPostVirtualProtect:
+             if (!pBTCpuNotifyMemoryProtect) break;
+-            pBTCpuNotifyMemoryProtect( (void *)entry->addr, entry->size, entry->args[0],
+-                                       entry->id == CrossProcessPostVirtualProtect, entry->args[1] );
++            pBTCpuNotifyMemoryProtect( (void *)entry->addr, entry->size, entry->args[0], FALSE, 0 );
++            pBTCpuNotifyMemoryProtect( (void *)entry->addr, entry->size, entry->args[0], TRUE, entry->args[1] );
+             break;
+         case CrossProcessFlushCache:
+             if (!pBTCpuFlushInstructionCache2) break;

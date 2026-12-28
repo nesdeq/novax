@@ -1,0 +1,20 @@
+Subject: [PATCH] ntdll: Use the ARM64 number of userfaultfd
+
+374 is the number on 32-bit x86. The call failed, and write watches fell
+back to a page protection and a signal for each first write to a page.
+
+---
+diff --git a/dlls/ntdll/unix/uffd_tmp_defs.h b/dlls/ntdll/unix/uffd_tmp_defs.h
+--- a/dlls/ntdll/unix/uffd_tmp_defs.h
++++ b/dlls/ntdll/unix/uffd_tmp_defs.h
+@@ -3,7 +3,9 @@
+ 
+ #define UFFD_USER_MODE_ONLY 1
+ 
+-#ifdef __x86_64__
++#ifdef __aarch64__
++#define __NR_userfaultfd 282
++#elif defined(__x86_64__)
+ #define __NR_userfaultfd 323
+ #else
+ #define __NR_userfaultfd 374

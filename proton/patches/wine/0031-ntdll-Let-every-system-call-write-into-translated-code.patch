@@ -11,6 +11,12 @@ process also ran on in the old translation after the call: make it leave
 the emulated code at the next block, and apply the queued work when a
 system call callback ends.
 
+Results that arrive while the thread waits are written on the signal stack,
+where the fault ended the thread. A datagram is lost once the kernel has
+failed to copy it, so check the buffer before the receive. With DEP off a
+32-bit program also runs code from plain memory, whose protected pages are
+not marked executable.
+
 ---
 diff --git a/dlls/ntdll/signal_arm64ec.c b/dlls/ntdll/signal_arm64ec.c
 --- a/dlls/ntdll/signal_arm64ec.c
@@ -35,13 +41,10 @@ diff --git a/dlls/ntdll/signal_arm64ec.c b/dlls/ntdll/signal_arm64ec.c
 diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
 --- a/dlls/ntdll/unix/signal_arm64.c
 +++ b/dlls/ntdll/unix/signal_arm64.c
-@@ -373,6 +373,22 @@
-     if (!status && (context->ContextFlags & CONTEXT_INTEGER) == CONTEXT_INTEGER)
-         frame->restore_flags |= CONTEXT_INTEGER;
-     return status;
-+}
-+
-+
+@@ -376,6 +376,22 @@
+ }
+ 
+ 
 +/***********************************************************************
 + *           signal_leave_emulated_code
 + *
@@ -55,9 +58,22 @@ diff --git a/dlls/ntdll/unix/signal_arm64.c b/dlls/ntdll/unix/signal_arm64.c
 +    if (!cpu_area || !cpu_area->SuspendDoorbell) return;
 +    arm64_thread_data()->suspend_pending = TRUE;
 +    *cpu_area->SuspendDoorbell = -1;
- }
- 
- 
++}
++
++
+ /***********************************************************************
+  *              get_native_context
+  */
+@@ -1179,7 +1195,8 @@
+     rec.ExceptionInformation[1] = (ULONG_PTR)siginfo->si_addr;
+     if (!virtual_handle_fault( &rec, (void *)SP_sig(context) )) return;
+     if (rec.ExceptionCode == STATUS_ACCESS_VIOLATION && rec.ExceptionInformation[0] == EXCEPTION_WRITE_FAULT &&
+-        is_inside_syscall( SP_sig(context) ) && virtual_handle_emulated_code_write( siginfo->si_addr ))
++        (is_inside_syscall( SP_sig(context) ) || is_inside_signal_stack( (void *)SP_sig(context) )) &&
++        virtual_handle_emulated_code_write( siginfo->si_addr ))
+         return;
+     if (handle_syscall_fault( context, &rec )) return;
+     setup_exception( context, &rec );
 diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
 --- a/dlls/ntdll/unix/unix_private.h
 +++ b/dlls/ntdll/unix/unix_private.h
@@ -72,10 +88,37 @@ diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
 diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
 --- a/dlls/ntdll/unix/virtual.c
 +++ b/dlls/ntdll/unix/virtual.c
-@@ -5199,6 +5199,21 @@
+@@ -5170,7 +5170,8 @@
+  *           image_section_is_rwx
+  *
+  * Whether the image section holding the page is writable and executable, as an
+- * x86-64 image may mark a section that mixes code and data.
++ * x86-64 image may mark a section that mixes code and data. With DEP off every
++ * section is executable.
+  */
+ static BOOL image_section_is_rwx( const struct file_view *view, const char *page )
+ {
+@@ -5178,6 +5179,7 @@
+     const IMAGE_NT_HEADERS *nt;
+     const IMAGE_SECTION_HEADER *sec;
+     ULONG rva = page - (const char *)view->base, i;
++    DWORD flags = IMAGE_SCN_MEM_WRITE | (force_exec_prot ? 0 : IMAGE_SCN_MEM_EXECUTE);
+ 
+     if (!(view->protect & SEC_IMAGE) || !(get_unix_prot( get_host_page_vprot( view->base )) & PROT_READ)) return FALSE;
+     if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0 ||
+@@ -5191,13 +5193,27 @@
+     {
+         ULONG size = max( sec->Misc.VirtualSize, sec->SizeOfRawData );
+         if (rva < sec->VirtualAddress || rva - sec->VirtualAddress >= size) continue;
+-        return (sec->Characteristics & (IMAGE_SCN_MEM_WRITE | IMAGE_SCN_MEM_EXECUTE)) ==
+-               (IMAGE_SCN_MEM_WRITE | IMAGE_SCN_MEM_EXECUTE);
++        return (sec->Characteristics & flags) == flags;
+     }
+     return FALSE;
+ }
  
  
- /***********************************************************************
++/***********************************************************************
 + *           get_emulator_work_list
 + */
 +static CROSS_PROCESS_WORK_LIST *get_emulator_work_list(void)
@@ -90,49 +133,58 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
 +}
 +
 +
-+/***********************************************************************
+ /***********************************************************************
   *           queue_emulated_code_write
   *
-  * Tell the emulator that a system call wrote into a page it may have translated, the
-@@ -5206,14 +5221,10 @@
+@@ -5206,15 +5222,11 @@
   * time the emulator processes its cross-process work. When no entry is free, ask for
   * a full flush instead, so the write is never lost.
   */
 -static void queue_emulated_code_write( void *addr, SIZE_T size )
--{
++static void queue_emulated_code_write( CROSS_PROCESS_WORK_LIST *list, void *addr, SIZE_T size )
+ {
 -    CHPEV2_PROCESS_INFO *info = peb->ChpeV2ProcessInfo;
 -    CROSS_PROCESS_WORK_LIST *list;
-+static void queue_emulated_code_write( CROSS_PROCESS_WORK_LIST *list, void *addr, SIZE_T size )
-+{
      CROSS_PROCESS_WORK_ENTRY *entry;
      CROSS_PROCESS_WORK_HDR prev, new;
--
--    if (!info || !(list = (CROSS_PROCESS_WORK_LIST *)info->CrossProcessWorkList)) return;
  
+-    if (!info || !(list = (CROSS_PROCESS_WORK_LIST *)info->CrossProcessWorkList)) return;
+-
      do
      {
-@@ -5247,37 +5258,48 @@
+         prev.hdr = list->free_list.hdr;
+@@ -5247,37 +5259,49 @@
  
  
  /***********************************************************************
+- *           virtual_handle_emulated_code_write
 + *           allow_emulated_code_write
-+ *
+  *
+- * An ARM64EC emulator write-protects RWX pages it has translated code from, so that
+- * it notices self-modifying code. On Windows a system call writing its output into
+- * such a page succeeds; here the unix side faults and the call would return
+- * STATUS_ACCESS_VIOLATION. Make the page writable again so the call completes, and
 + * The emulator write-protects RWX pages it has translated code from, so that it
 + * notices self-modifying code. On Windows a system call writing its output into
 + * such a page succeeds. Make the page writable again so the call completes, and
-+ * report the write so the emulator drops its translations of the page.
+  * report the write so the emulator drops its translations of the page.
 + * virtual_mutex must be held by caller.
-+ */
+  */
+-BOOL virtual_handle_emulated_code_write( void *addr )
 +static BOOL allow_emulated_code_write( char *page )
-+{
+ {
+-    char *page = ROUND_ADDR( addr, host_page_mask );
 +    CROSS_PROCESS_WORK_LIST *list = get_emulator_work_list();
-+    struct file_view *view;
-+    BYTE vprot;
-+
+     struct file_view *view;
+-    BOOL ret = FALSE;
+     BYTE vprot;
+ 
+-    if (!is_arm64ec()) return FALSE;
 +    if (!list || !(view = find_view( page, host_page_size ))) return FALSE;
 +    if (!is_view_valloc( view ) && !image_section_is_rwx( view, page )) return FALSE;
 +
 +    vprot = get_host_page_vprot( page );
++    if (force_exec_prot) vprot |= VPROT_EXEC;  /* with DEP off code may run from any readable page */
 +    if (!(vprot & VPROT_COMMITTED) || !(vprot & VPROT_EXEC) || !(vprot & VPROT_READ) ||
 +        (vprot & (VPROT_WRITE | VPROT_WRITECOPY | VPROT_GUARD)))
 +        return FALSE;
@@ -148,22 +200,10 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
 +
 +
 +/***********************************************************************
-  *           virtual_handle_emulated_code_write
-- *
-- * An ARM64EC emulator write-protects RWX pages it has translated code from, so that
-- * it notices self-modifying code. On Windows a system call writing its output into
-- * such a page succeeds; here the unix side faults and the call would return
-- * STATUS_ACCESS_VIOLATION. Make the page writable again so the call completes, and
-- * report the write so the emulator drops its translations of the page.
-  */
- BOOL virtual_handle_emulated_code_write( void *addr )
- {
--    char *page = ROUND_ADDR( addr, host_page_mask );
--    struct file_view *view;
--    BOOL ret = FALSE;
--    BYTE vprot;
--
--    if (!is_arm64ec()) return FALSE;
++ *           virtual_handle_emulated_code_write
++ */
++BOOL virtual_handle_emulated_code_write( void *addr )
++{
 +    BOOL ret;
  
      mutex_lock( &virtual_mutex );  /* no need for signal masking inside signal handler */
@@ -184,7 +224,7 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
      return ret;
  }
  
-@@ -5348,7 +5370,7 @@
+@@ -5348,7 +5372,7 @@
      {
          BYTE vprot = get_host_page_vprot( addr + i );
          if (vprot & VPROT_WRITEWATCH) *has_write_watch = TRUE;
@@ -193,3 +233,43 @@ diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
              return STATUS_INVALID_USER_BUFFER;
      }
      if (*has_write_watch)
+@@ -5393,7 +5417,7 @@
+     int err = EFAULT;
+ 
+     ssize_t ret = read( fd, addr, size );
+-    if (ret != -1 || use_kernel_writewatch || errno != EFAULT) return ret;
++    if (ret != -1 || errno != EFAULT) return ret;
+ 
+     server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+     if (!check_write_access( addr, size, &has_write_watch ))
+@@ -5418,7 +5442,7 @@
+     int err = EFAULT;
+ 
+     ssize_t ret = pread( fd, addr, size, offset );
+-    if (ret != -1 || use_kernel_writewatch || errno != EFAULT) return ret;
++    if (ret != -1 || errno != EFAULT) return ret;
+ 
+     server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+     if (!check_write_access( addr, size, &has_write_watch ))
+@@ -5442,13 +5466,18 @@
+     size_t i;
+     BOOL has_write_watch = FALSE;
+     int err = EFAULT;
++    ssize_t ret = -1;
+ 
+-    ssize_t ret = recvmsg( fd, hdr, flags );
+-    if (ret != -1 || use_kernel_writewatch || errno != EFAULT) return ret;
++    if (!get_emulator_work_list())  /* the kernel drops a datagram that it cannot copy into a protected page */
++    {
++        ret = recvmsg( fd, hdr, flags );
++        if (ret != -1 || errno != EFAULT) return ret;
++    }
+ 
+     server_enter_uninterrupted_section( &virtual_mutex, &sigset );
+     for (i = 0; i < hdr->msg_iovlen; i++)
+-        if (check_write_access( hdr->msg_iov[i].iov_base, hdr->msg_iov[i].iov_len, &has_write_watch ))
++        if (hdr->msg_iov[i].iov_len &&
++            check_write_access( hdr->msg_iov[i].iov_base, hdr->msg_iov[i].iov_len, &has_write_watch ))
+             break;
+     if (i == hdr->msg_iovlen)
+     {
