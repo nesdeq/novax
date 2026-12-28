@@ -1,0 +1,90 @@
+Subject: [PATCH] ssc: release a sensor that failed to open
+
+It was leaked on purpose, because libssc used to call back into a freed sensor.
+If the sensor core carried out the request late, that sensor kept sending
+samples nobody reads until the next restart, during system sleep as well.
+libssc now holds a sensor for as long as a callback refers to it.
+
+---
+diff --git a/src/drivers/ssc/driver.rs b/src/drivers/ssc/driver.rs
+--- a/src/drivers/ssc/driver.rs
++++ b/src/drivers/ssc/driver.rs
+@@ -21,8 +21,7 @@ const MAX_STREAM_GAP: Duration = Duration::from_millis(100);
+ 
+ pub struct Driver {
+     runtime: Arc<SscRuntime>,
+-    // Opened from poll() once the SSC answers. An open sensor is never torn
+-    // down to retry the other one: libssc callbacks may still reference it.
++    // Opened from poll() once the SSC answers.
+     gyroscope: Option<SscObject>,
+     accelerometer: Option<SscObject>,
+     next_open: Instant,
+@@ -88,7 +87,6 @@ impl Driver {
+             return;
+         }
+ 
+-        // libssc leaks a QRTR lookup per failed open; see qrtr.rs.
+         if !super::qrtr::service_present(SSC_SERVICE) {
+             self.next_open = Instant::now() + OPEN_RETRY;
+             return;
+@@ -180,9 +178,8 @@ impl Driver {
+                 Err(e) if !enabled => log::warn!("Failed to disable SSC sensor: {e}"),
+                 Err(e) => {
+                     log::warn!("Failed to enable SSC sensor, reopening it: {e}");
+-                    // libssc keeps callbacks on a failed open, so never free it.
+                     generation.fetch_add(1, Ordering::Relaxed);
+-                    std::mem::forget(sensor.take());
++                    *sensor = None;
+                 }
+             }
+         }
+diff --git a/src/drivers/ssc/qrtr.rs b/src/drivers/ssc/qrtr.rs
+--- a/src/drivers/ssc/qrtr.rs
++++ b/src/drivers/ssc/qrtr.rs
+@@ -1,5 +1,4 @@
+-//! QRTR name-service lookup without libssc: each failed libssc open leaks a
+-//! QRTR lookup, and retrying through it exhausts the kernel's per-node limit.
++//! QRTR lookup of one service, a failed libssc open asks for all of them.
+ 
+ use std::mem::size_of;
+ use std::time::{Duration, Instant};
+diff --git a/src/drivers/ssc/runtime.rs b/src/drivers/ssc/runtime.rs
+--- a/src/drivers/ssc/runtime.rs
++++ b/src/drivers/ssc/runtime.rs
+@@ -178,11 +178,7 @@ impl SscRuntime {
+         sample_rate: f64,
+     ) -> Result<SscObject, Box<dyn Error + Send + Sync>> {
+         let mut err: *mut GError = null_mut();
+-        let ptr = unsafe {
+-            // No cancellables: libssc frees its init and open tasks on cancel
+-            // while QMI replies for them are still in flight.
+-            (new_fn)(std::ptr::null_mut(), &mut err)
+-        };
++        let ptr = unsafe { (new_fn)(std::ptr::null_mut(), &mut err) };
+ 
+         // Instantiate the sensor and get our GObject ptr from it
+         if let Some(v) = self.convert_glib_error(err) {
+@@ -204,19 +200,11 @@ impl SscRuntime {
+             (open_fn)(ptr, std::ptr::null_mut(), &mut err)
+         };
+ 
+-        let failed = match self.convert_glib_error(err) {
+-            Some(v) => Some(format!("Failed to open SSC sensor: {v}")),
+-            None if opened == 0 => Some("Failed to open SSC sensor".to_string()),
+-            None => None,
+-        };
+-        if let Some(msg) = failed {
+-            // libssc keeps a report callback on a sensor whose open failed, so
+-            // releasing it could leave that callback with a freed pointer.
+-            std::mem::forget(sensor);
+-            return Err(msg.into());
++        match self.convert_glib_error(err) {
++            Some(v) => Err(format!("Failed to open SSC sensor: {v}").into()),
++            None if opened == 0 => Err("Failed to open SSC sensor".into()),
++            None => Ok(sensor),
+         }
+-
+-        Ok(sensor)
+     }
+ 
+     pub fn create_gyroscope(
