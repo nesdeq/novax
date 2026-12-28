@@ -549,7 +549,7 @@ diff --git a/src/shaders/cs_framegen_blend.comp b/src/shaders/cs_framegen_blend.
 new file mode 100644
 --- /dev/null
 +++ b/src/shaders/cs_framegen_blend.comp
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,73 @@
 +#version 460
 +
 +#extension GL_GOOGLE_include_directive : require
@@ -585,14 +585,15 @@ new file mode 100644
 +    vec2 center = vec2(pos) + 0.5;
 +    vec2 grid = center / u_cell - 0.5;
 +    ivec2 base = ivec2(floor(grid));
-+    f16vec2 near = f16vec2(grid - vec2(base));
++    vec2 near = grid - vec2(base);
 +    ivec2 last = textureSize(s_samplers[2], 0) - 1;
 +
-+    f16vec3 sum = f16vec3(0.0);
-+    float16_t weight = 0.0hf;
++    // The weights get smaller than what the GPU keeps in 16 bits.
++    vec3 sum = vec3(0.0);
++    float weight = 0.0;
 +    vec2 known = vec2(1e9);
-+    f16vec3 color;
-+    float16_t match;
++    vec3 color;
++    float match;
 +    for (int i = 0; i < 4; i++)
 +    {
 +        ivec2 corner = ivec2(i & 1, i >> 1);
@@ -603,14 +604,14 @@ new file mode 100644
 +            f16vec3 a = f16vec3(textureLod(s_samplers[0], (center - motion) * texel, 0).rgb);
 +            f16vec3 b = f16vec3(textureLod(s_samplers[1], (center + motion) * texel, 0).rgb);
 +            // A moving pixel does not come from where the picture stands still.
-+            f16vec2 side = f16vec2(1.0);
++            vec2 side = vec2(1.0);
 +            if (motion != vec2(0.0))
-+                side = 1.001hf - f16vec2(still(center - motion), still(center + motion));
-+            color = (a * side.x + b * side.y) / (side.x + side.y);
-+            match = (exp2(-6.0hf * dot(abs(a - b), f16vec3(1.0))) + 0.001hf) * max(side.x, side.y);
++                side = 1.001 - vec2(still(center - motion), still(center + motion));
++            color = (vec3(a) * side.x + vec3(b) * side.y) / (side.x + side.y);
++            match = (exp2(-6.0 * float(dot(abs(a - b), f16vec3(1.0)))) + 0.001) * max(side.x, side.y);
 +        }
-+        f16vec2 share = mix(1.0hf - near, near, f16vec2(corner));
-+        float16_t w = (share.x * share.y + 0.001hf) * match;
++        vec2 share = mix(1.0 - near, near, vec2(corner));
++        float w = (share.x * share.y + 0.001) * match;
 +        sum += color * w;
 +        weight += w;
 +    }
@@ -618,9 +619,9 @@ new file mode 100644
 +    f16vec3 a = f16vec3(textureLod(s_samplers[0], center * texel, 0).rgb);
 +    f16vec3 b = f16vec3(textureLod(s_samplers[1], center * texel, 0).rgb);
 +    // Without any match, as after a cut, the new frame comes early instead of a mixture.
-+    float16_t lost = smoothstep(0.15hf, 0.3hf, float16_t(textureLod(s_samplers[2], center * texel, 0).z));
-+    color = mix(sum / weight, b, lost);
-+    imageStore(dst, pos, vec4(mix(color, (a + b) * 0.5hf, still(center)), 1.0));
++    float16_t lost = smoothstep(0.15hf, 0.3hf, float16_t(textureLod(s_samplers[2], center / (u_cell * vec2(last + 1)), 0).z));
++    f16vec3 moved = mix(f16vec3(sum / weight), b, lost);
++    imageStore(dst, pos, vec4(mix(moved, (a + b) * 0.5hf, still(center)), 1.0));
 +}
 diff --git a/src/shaders/cs_framegen_luma.comp b/src/shaders/cs_framegen_luma.comp
 new file mode 100644
