@@ -13,7 +13,9 @@ per second.
 Remove the two PM8010 regulators, which this board does not have, and
 leave the compute DSP off. Give the USB and DisplayPort PHY the power
 domain that its aux clock is in, and the internal storage's PHY the
-supply of its clock buffer, as in the vendor's device tree.
+supply of its clock buffer, as in the vendor's device tree. Move the
+Wi-Fi's reset line from the PCIe controller to its port, as on the
+reference boards.
 
 Disable four devices that have no driver here, because sync_state waits
 for each of them before it drops the boot votes. Read the thermal zones
@@ -21,7 +23,7 @@ every 5 seconds instead of 5 times a second: the sensors report each
 threshold by interrupt.
 ---
 diff --git a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
-index d1e9ea4..474f864 100644
+index d1e9ea4..2236e46 100644
 --- a/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
 +++ b/arch/arm64/boot/dts/qcom/qcs8550-retroidpocket-rpnova.dts
 @@ -5,6 +5,7 @@
@@ -177,10 +179,19 @@ index d1e9ea4..474f864 100644
  
  		port {
  			panel0_in: endpoint {
-@@ -279,12 +381,41 @@
+@@ -279,12 +381,50 @@
  	status = "okay";
  };
  
++/* The driver expects the Wi-Fi's reset line at the port */
++&pcie0 {
++	/delete-property/ perst-gpios;
++};
++
++&pcie0_port0 {
++	reset-gpios = <&tlmm 94 GPIO_ACTIVE_LOW>;
++};
++
 +&pm8550b {
 +	haptics@f000 {
 +		compatible = "qcom,hv-haptics";
@@ -219,7 +230,7 @@ index d1e9ea4..474f864 100644
  &spk_amp_l {
  	firmware-name = "qcom/sm8550/retroidpocket/rpnova/aw883xx_acf.bin";
  };
-@@ -293,3 +424,42 @@
+@@ -293,3 +433,42 @@
  	firmware-name = "qcom/sm8550/retroidpocket/rpnova/aw883xx_acf.bin";
  };
  

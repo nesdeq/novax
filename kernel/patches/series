@@ -4,6 +4,7 @@
 # pocknix/  github.com/shuuri-labs/pocknix-os, kernel/{common,sm8550}/patches, a5855786cc8c
 # portare/  github.com/portare-ch/portareos, projects/PortareOS/devices/SM8550/patches/linux, 53dff73a2690
 # novadeck/ github.com/Nova-Deck/os-build, kernel/patches, 20d08b4b85b1
+# upstream/ git.kernel.org, linux-next, each name starts with its commit
 # novax/    ports and fixes made for this tree
 
 # Retroid Pocket Nova
@@ -91,7 +92,7 @@ armada/0122-interconnect__qcom__sm8550__Enable_QoS_configuration.patch  # Memory
 armada/0901-power-supply-qcom-battmgr-fix-charge-unit.patch  # Steam gets the battery's capacity
 armada/0902-power-supply-qcom-battmgr-expose-charge-now.patch  # Steam can estimate the remaining time
 armada/0904-power-supply-qcom-battmgr-report-charge-threshold-set-failures.patch  # A charge limit that the firmware refuses is reported
-pocknix/1019-thermal-qcom-tsens-skip-sm8550-uplow-wake-irq.patch  # Every temperature threshold woke the device, now only the critical one does
+pocknix/1019-thermal-qcom-tsens-skip-sm8550-uplow-wake-irq.patch  # Every temperature threshold woke the device, now none does
 pocknix/1061-of-property-honor-iommu-cells-in-iommu-map-devlinks.patch  # The Wi-Fi's PCIe controller waited for unrelated devices
 pocknix/1080-input-pm8941-pwrkey-do-not-report-the-wake-press.patch  # The press that wakes the device sent it back to sleep
 
@@ -174,7 +175,6 @@ novax/0085-ASoC-qcom-sc8280xp-restart-SoundWire-streams-across-system-suspend.pa
 novax/rpnova-describe-the-remaining-hardware.patch  # Vibration motor, back buttons, headphone jack, faster touch, full DisplayPort speed, less polling, and nothing the board does not have
 novax/phy-qcom-qmp-combo-attach-every-power-domain.patch  # A DisplayPort monitor failed while nothing used USB
 novax/driver-core-skip-sync-state-links-of-probed-consumers.patch  # The kernel asked itself for useless links and reported their refusal as errors
-novax/dwc3-qcom-check-for-l2-only-in-host-mode.patch  # False error at every USB suspend without a cable
 novax/soundwire-qcom-allow-unused-ports.patch  # False error about a port that the board does not use
 novax/qrtr-announce-services-after-the-hello.patch  # False error if the audio DSP says hello before the kernel does
 novax/qcom-battmgr-drop-the-power-reading.patch  # The battery reported 42 W at 1.5 W
@@ -202,3 +202,18 @@ novax/qcom-hv-haptics-sleep-while-waiting-and-report-errors.patch  # A rumble ke
 novax/qcom-hv-haptics-wait-for-the-whole-brake.patch  # A stop at medium strength reset the motor while it was still braking
 novax/arm64-clear-the-emulation-flags-on-exec.patch  # Native programs started by a game got input events in the wrong size
 novax/arm64-unaligned-atomics-without-torn-or-lost-writes.patch  # 0505 could apply half of an operation, apply it twice or drop it
+novax/PCI-qcom-set-the-interrupt-mask-after-every-reset.patch  # After the first sleep the Wi-Fi's controller sent 35 interrupts a second that nothing uses
+novax/wcd-mbhc-detect-plugs-only-while-awake.patch  # With 0564 the detection of a plug went on during sleep, while its bus was off
+novax/soundwire-qcom-resume-a-bus-that-was-woken-during-sleep.patch  # With 0564 headphones that were plugged in during sleep went unnoticed
+novax/soundwire-qcom-always-set-the-master-port-number.patch  # Every recording, and every sound on headphones, wrote into a register that belongs to no port
+novax/wcd-common-bound-interrupt-status-retries.patch  # One failed read could lock the headphone codec's bus forever
+novax/qcom-battmgr-hold-the-lock-in-the-enable-worker.patch  # The battery could read 0 % after a start
+
+# Fixes that came after Linux 7.4
+upstream/190629f1cdcd-drm-msm-dp-skip-the-link-teardown-after-a-failed-enable.patch  # After one monitor failed to start, none worked until a restart
+upstream/1356a1657bf6-drm-msm-dp-dont-gate-link-training-fallback-on-the-controllers-HPD-block.patch  # A monitor that failed at full speed was never tried at a lower one
+upstream/0d47f7f041cc-sched-mmcid-move-the-execve-hooks-into-exec_mmap.patch  # A program that failed to start another one could freeze the device
+upstream/2da513b37dda-revert-media-iris-reject-open-when-the-session-limit-is-reached.patch  # One video too many leaked memory
+upstream/086c6d3d2b4b-media-iris-fix-out-of-bounds-read-in-timestamp-metadata-fallback.patch  # The decoder read past the end of a table
+upstream/b39754cc01e9-usb-dwc3-qcom-check-for-L2-only-when-suspending-a-host-with-wakeup.patch  # False error at every USB suspend
+upstream/03cd0b63ec9e-PCI-dwc-skip-suspend-if-the-suspended-flag-is-set.patch  # A Wi-Fi that failed to wake could reset the device at the next sleep

@@ -128,6 +128,7 @@ Linux 7.4 from kernel.org with the Nova's drivers ported onto it. Retroid built 
 | 3 | Armada, then pocknix-os | Only what Retroid lacks: rumble, gyro, suspend and power fixes, GPU fixes, FEX support, firmware files |
 | 4 | PortareOS | Variable refresh rate and the panel's video mode, measured on a Nova |
 | 5 | NovaDeck | Fixes for GPU clocks, Wi-Fi and video decoding |
+| 6 | kernel.org | Fixes that came after 7.4 |
 
 - **Device tree:** Retroid's. The one in 7.4 is older and lacks the panel, gamepad, stick LEDs and internal microphones. Its low-power modes for voltage regulators are a tuning candidate.
 - **Patches:** `kernel/patches/series` lists each one with its source and reason. A patch is dropped once upstream contains it.

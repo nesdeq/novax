@@ -1,10 +1,11 @@
 Subject: [PATCH] leds: htr3212: shut the chip down while it is dark
 
 Both chips ran all the time although nothing lights them. Leave a chip in
-shutdown while all its channels are off.
+shutdown while all its channels are off, and do not write to a channel
+that is dark already: the LED core sets all of them to 0 at each sleep.
 ---
 diff --git a/drivers/leds/leds-htr3212.c b/drivers/leds/leds-htr3212.c
-index 1673fe2..2f703a2 100644
+index 1673fe2..a11e6ef 100644
 --- a/drivers/leds/leds-htr3212.c
 +++ b/drivers/leds/leds-htr3212.c
 @@ -40,7 +40,8 @@ struct htr3212_priv {
@@ -13,7 +14,7 @@ index 1673fe2..2f703a2 100644
  	struct regmap *regmap;
 -	struct mutex lock;
 +	struct mutex lock; /* protects lit and the order of the writes */
-+	unsigned long lit;
++	unsigned long lit; /* channels that may be on, the chip runs for them */
  	struct htr3212_led_data leds[HTR3212_CHANNELS];
  	unsigned int num_leds;
  };
@@ -27,31 +28,32 @@ index 1673fe2..2f703a2 100644
  	if (ret) {
  		dev_err(priv->dev,
  			"register write to 0x%02X failed (error %d)",
-@@ -67,6 +66,8 @@ static int htr3212_brightness_set(struct led_classdev *led_cdev,
+@@ -67,6 +66,7 @@ static int htr3212_brightness_set(struct led_classdev *led_cdev,
  {
  	const struct htr3212_led_data *led_data =
  		container_of(led_cdev, struct htr3212_led_data, cdev);
 +	struct htr3212_priv *priv = led_data->priv;
-+	unsigned long lit;
  	u8 pwm_register_offset;
  	int ret;
  
-@@ -74,13 +75,29 @@ static int htr3212_brightness_set(struct led_classdev *led_cdev,
+@@ -74,13 +74,38 @@ static int htr3212_brightness_set(struct led_classdev *led_cdev,
  
  	pwm_register_offset = led_data->channel - 1;
  
 -	ret = htr3212_write(led_data->priv,
 +	guard(mutex)(&priv->lock);
 +
-+	lit = priv->lit;
-+	__assign_bit(pwm_register_offset, &lit, brightness);
++	/* The register of a dark channel is 0 already */
++	if (!brightness && !test_bit(pwm_register_offset, &priv->lit))
++		return 0;
 +
-+	if (lit && !priv->lit) {
++	if (!priv->lit) {
 +		ret = htr3212_write(priv, HTR3212_SHUTDOWN, 0x01);
 +		if (ret)
 +			return ret;
 +	}
 +
++	__set_bit(pwm_register_offset, &priv->lit);
 +	ret = htr3212_write(priv,
  			       HTR3212_PWM_REGISTER_BASE + pwm_register_offset,
  			       brightness);
@@ -63,12 +65,19 @@ index 1673fe2..2f703a2 100644
 +	if (ret)
 +		return ret;
 +
-+	priv->lit = lit;
-+	return lit ? 0 : htr3212_write(priv, HTR3212_SHUTDOWN, 0x00);
++	if (brightness)
++		return 0;
++
++	if (priv->lit == BIT(pwm_register_offset))
++		ret = htr3212_write(priv, HTR3212_SHUTDOWN, 0x00);
++	if (!ret)
++		__clear_bit(pwm_register_offset, &priv->lit);
++
++	return ret;
  }
  
  static int htr3212_reset_regs(struct htr3212_priv *priv)
-@@ -126,7 +143,8 @@ static int htr3212_init_regs(struct htr3212_priv *priv)
+@@ -126,7 +151,8 @@ static int htr3212_init_regs(struct htr3212_priv *priv)
  	if (ret)
  		return ret;
  

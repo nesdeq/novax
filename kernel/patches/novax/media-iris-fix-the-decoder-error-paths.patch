@@ -5,7 +5,9 @@ accessed registers without clock and power. Remember whether the decoder
 is powered.
 
 A message can wait for the lock that iris_close() holds. It then used the
-freed m2m context. Check whether the session is still listed.
+freed m2m context. Check whether the session is still listed. A message
+can also set a control until the session is closed, so free the controls
+only then.
 
 A session that fails never finishes a change of the resolution, so a
 client that stops capture need not wait for that. A client with
@@ -103,6 +105,27 @@ index 7e34030..d504595 100644
  	       !(sub_state & IRIS_INST_SUB_DRC_LAST);
  }
  
+diff --git a/drivers/media/platform/qcom/iris/iris_vidc.c b/drivers/media/platform/qcom/iris/iris_vidc.c
+index 3462ce5..ca807e6 100644
+--- a/drivers/media/platform/qcom/iris/iris_vidc.c
++++ b/drivers/media/platform/qcom/iris/iris_vidc.c
+@@ -324,7 +324,6 @@ int iris_close(struct file *filp)
+ 	/* a source change can still queue it while the queues are released below */
+ 	if (inst->domain == DECODER)
+ 		disable_work_sync(&inst->deferred_capture_work);
+-	v4l2_ctrl_handler_free(&inst->ctrl_handler);
+ 	/*
+ 	 * Stop both queues while the firmware can still answer, but keep the m2m
+ 	 * context until the session is off the core's list: a firmware event for
+@@ -336,6 +335,8 @@ int iris_close(struct file *filp)
+ 	mutex_lock(&inst->lock);
+ 	iris_session_close(inst);
+ 	iris_inst_change_state(inst, IRIS_INST_DEINIT);
++	/* a firmware event can set a control until the session is closed */
++	v4l2_ctrl_handler_free(&inst->ctrl_handler);
+ 	iris_v4l2_fh_deinit(inst, filp);
+ 	iris_destroy_all_internal_buffers(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE);
+ 	iris_destroy_all_internal_buffers(inst, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE);
 diff --git a/drivers/media/platform/qcom/iris/iris_vpu_common.c b/drivers/media/platform/qcom/iris/iris_vpu_common.c
 index aa8b1b5..cb368bd 100644
 --- a/drivers/media/platform/qcom/iris/iris_vpu_common.c

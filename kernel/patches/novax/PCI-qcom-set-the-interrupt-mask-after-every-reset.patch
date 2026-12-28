@@ -1,0 +1,40 @@
+Subject: [PATCH] PCI: qcom: set the interrupt mask after every reset
+
+The controller's reset restores the default mask of its global interrupt,
+which lets more events through than the driver handles. Only the reset of
+a root port wrote the driver's mask again, a resume did not: after the
+first sleep the Wi-Fi's controller raised about 35 interrupts a second
+that nothing uses. Write the mask where the controller is initialized,
+which covers both.
+---
+diff --git a/drivers/pci/controller/dwc/pcie-qcom.c b/drivers/pci/controller/dwc/pcie-qcom.c
+index 428d72b..ce6c429 100644
+--- a/drivers/pci/controller/dwc/pcie-qcom.c
++++ b/drivers/pci/controller/dwc/pcie-qcom.c
+@@ -1525,6 +1525,11 @@ static int qcom_pcie_host_init(struct dw_pcie_rp *pp)
+ 			goto err_assert_reset;
+ 	}
+ 
++	/* The reset in ops->init() restores the default interrupt mask */
++	if (pcie->global_irq)
++		writel_relaxed(PARF_INT_ALL_LINK_DOWN | PARF_INT_MSI_DEV_0_7,
++				pcie->parf + PARF_INT_ALL_MASK);
++
+ 	pp->bridge->reset_root_port = qcom_pcie_reset_root_port;
+ 
+ 	return 0;
+@@ -1907,14 +1912,6 @@ static int qcom_pcie_reset_root_port(struct pci_host_bridge *bridge,
+ 	if (ret)
+ 		return ret;
+ 
+-	/*
+-	 * Re-enable global IRQ events as the PARF_INT_ALL_MASK register is
+-	 * non-sticky.
+-	 */
+-	if (pcie->global_irq)
+-		writel_relaxed(PARF_INT_ALL_LINK_DOWN | PARF_INT_MSI_DEV_0_7,
+-				pcie->parf + PARF_INT_ALL_MASK);
+-
+ 	qcom_pcie_start_link(pci);
+ 
+ 	ret = dw_pcie_wait_for_link(pci);
