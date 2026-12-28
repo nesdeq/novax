@@ -14,7 +14,10 @@ esac
 
 # Steam takes the installed version from the manifest named after package/beta
 manifest=$package/steam_client_${beta}_linuxarm64.manifest
-newest=$(ls -t "$package"/steam_client_*_linuxarm64.installed | head -n 1)
+newest=
+for file in "$package"/steam_client_*_linuxarm64.installed; do
+	[[ ! $file -nt $newest ]] || newest=$file
+done
 case ${newest##*/} in
 	"steam_client_${channel}_linuxarm64.installed") cp -p "${newest%.installed}.manifest" "$manifest" ;;
 	"steam_client_${beta}_linuxarm64.installed") ;;

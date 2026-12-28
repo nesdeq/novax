@@ -48,6 +48,10 @@ fi
 
 # A restart takes every process out of the scheduler for a moment, so only for another option
 scheduler=$(systemctl show --value --property=MainPID scx.service)
-grep -qszxFe "$LAVD" "/proc/$scheduler/cmdline" || systemctl try-restart scx.service || failed=1
+if [[ $(systemctl is-active scx.service) != inactive ]] && ! grep -qszxFe "$LAVD" "/proc/$scheduler/cmdline"; then
+	# Quick switching must not hit the start limit
+	systemctl reset-failed scx.service
+	systemctl restart scx.service || failed=1
+fi
 
 exit "$failed"

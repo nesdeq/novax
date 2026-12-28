@@ -12,6 +12,7 @@ PAMName=login
 # Without a session class logind starts no user services, and the audio server is one
 Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user
 ExecStart=/usr/lib/novax/session
+NotifyAccess=main
 Restart=always
 RestartSec=1
 RestartSteps=5

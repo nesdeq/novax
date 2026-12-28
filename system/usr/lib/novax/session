@@ -5,6 +5,8 @@ set -euo pipefail
 seed=/usr/share/novax/steam
 steam=$HOME/.local/share/Steam
 setup=$XDG_RUNTIME_DIR/steamos-oobe-image
+# Programs that find this variable report to systemd in the session's name
+export -n NOTIFY_SOCKET
 
 # Games of a session that ended without closing them
 systemctl --user stop 'app-steam-app*.scope'
@@ -42,7 +44,6 @@ export GAMESCOPE_PATCHED_EDID_FILE=$XDG_RUNTIME_DIR/gamescope-edid.bin
 # Steam derives its interface size from the size of the screen, and this one is too small for it
 export GAMESCOPE_FAKE_OUTPUT_MM=177x100
 export GAMESCOPE_NV12_COLORSPACE=k_EStreamColorspace_BT601
-export GAMESCOPE_DISABLE_ASYNC_FLIPS=1
 
 export STEAM_DISPLAY_REFRESH_LIMITS=60,120
 export STEAM_ENABLE_VOLUME_HANDLER=1
@@ -54,7 +55,6 @@ export QT_IM_MODULE=steam GTK_IM_MODULE=Steam
 export XCURSOR_THEME=DMZ-White XCURSOR_SIZE=48
 
 export mesa_glthread=true
-export VKD3D_SWAPCHAIN_LATENCY_FRAMES=3
 export PROTON_USE_XALIA=0
 export STEAMLINK_V4L2_RESET_AFTER_LAST_BUF=1
 # Games run on the five large cores, so they must not count the small ones
@@ -80,4 +80,8 @@ if [[ -e $STEAMOS_STEAM_REBOOT_SENTINEL ]]; then
 	systemctl reboot
 elif [[ -e $STEAMOS_STEAM_SHUTDOWN_SENTINEL ]]; then
 	systemctl poweroff
+elif ((SECONDS > 30)); then # RestartMaxDelaySec
+	# No crash at the start, so the next session only waits for RestartSec again
+	export NOTIFY_SOCKET
+	exec systemd-notify RESTART_RESET=1
 fi
