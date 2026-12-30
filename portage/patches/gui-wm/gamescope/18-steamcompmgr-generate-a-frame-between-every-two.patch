@@ -1225,9 +1225,9 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 +	gamescope::Rc<CVulkanTexture> pAfter = commit.vulkanTex;
 +	const bool bAlike = pBefore != pAfter && pBefore->format() == pAfter->format() && (*previous)->colorspace() == commit.colorspace() &&
 +		pBefore->width() == pAfter->width() && pBefore->height() == pAfter->height();
-+	// An app that does not wait for its turn would get further and further ahead of the screen.
-+	const bool bBehind = !commit.fifo && std::any_of( w->commit_queue.begin(), selected,
-+		[&]( const auto &other ) { return other->surf == commit.surf && other->ulGeneratedLead && !other->done; } );
++	// An app that does not wait for its turn would get further and further ahead of the screen. OpenGL apps cannot tell that they do, and come up to one frame early.
++	const bool bBehind = !commit.fifo && std::count_if( w->commit_queue.begin(), selected,
++		[&]( const auto &other ) { return other->surf == commit.surf && other->ulGeneratedLead && !other->done; } ) > ( commit.async ? 0 : 1 );
 +	if ( !bAlike || bBehind )
 +		return;
 +
