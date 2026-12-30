@@ -1,6 +1,6 @@
 # Applied top to bottom on Linux 7.4. The reason for each patch follows its name.
 # retroid/  github.com/RetroidPocket/linux, branch retroidpocket/v7.3, 2209a42da1a8
-# armada/   Armada packages/kernel/patches, f76cd9dff17f
+# armada/   Armada packages/kernel/patches, f76cd9dff17f, and 0115 from pull request 1236, 471007103cb1
 # pocknix/  github.com/shuuri-labs/pocknix-os, kernel/{common,sm8550}/patches, a5855786cc8c
 # portare/  github.com/portare-ch/portareos, projects/PortareOS/devices/SM8550/patches/linux, 53dff73a2690
 # novadeck/ github.com/Nova-Deck/os-build, kernel/patches, 20d08b4b85b1
@@ -37,6 +37,7 @@ armada/0069-dt-bindings-display-msm-dpu-lutdma-reg.patch  # Binding for 0068
 armada/0070-arm64-dts-qcom-dpu-lutdma-reg.patch  # Device tree for 0068
 armada/0076-drm-msm-dpu-expose-abgr-xbgr-2101010-on-planes.patch  # Games with 10 bit images reach the screen without a copy
 armada/0108-drm-msm-dpu-send-the-flip-event-after-the-vblank-irq.patch  # Correct frame times on a DisplayPort monitor
+armada/0115-drm-msm-allow-nonblocking-commits-on-the-CPU-that-asked-for-them.patch  # A finished frame could wait 1.7 ms for a busy or sleeping core
 armada/0620-drm-msm-a6xx-hfi-irq-clears-only-the-cm3-fault.patch  # Lost answers of the GPU's management unit led to hangs
 armada/0621-drm-msm-a6xx-bound-the-gmu-wait-for-a-fault-devcoredump.patch  # GPU recovery could wait for itself forever
 armada/0622-drm-msm-a6xx-mask-the-hfi-interrupt-before-booting-the-gmu.patch  # Closes the remaining window of the problem in 0620
