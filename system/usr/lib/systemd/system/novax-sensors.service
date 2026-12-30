@@ -1,5 +1,6 @@
 [Unit]
 Description=File server for the motion sensors behind the audio DSP
+ConditionPathExists=/etc/novax-gyro
 
 # No restart: the sensor process cannot attach twice in one DSP boot.
 [Service]

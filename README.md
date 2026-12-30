@@ -82,6 +82,7 @@ Everything else:
 - **Proton:** every x86 game uses novax Proton, even one with a Linux version, so Steam downloads the Windows version instead. Android games use Valve's Lepton, and ARM64 programs you add yourself run without either. A single game can get another version under Properties > Compatibility.
 - **SSH and `sudo`:** `ssh deck@<IP address>`, password `deck`. Please change it, under Settings > Developer > Change User Password. root cannot log in.
 - **USB drives:** Settings > Storage formats them. Drives with a file system are mounted when plugged in.
+- **Gyro:** off, because its sensors cost 6 % of a CPU core all the time, even when no game uses them. To aim by tilting, run `echo INPUTPLUMBER_FASTRPC=1 | sudo tee /etc/novax-gyro` and restart.
 - **Python:** `uv python install 3.14`.
 
 <br clear="right">

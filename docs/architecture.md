@@ -167,6 +167,7 @@ Mesa (Turnip Vulkan, Freedreno OpenGL), gamescope, PipeWire, InputPlumber, Mango
 - A bar on the text console covers the seconds until Steam has a window. gamescope leaves the console running until its first picture. Then every start plays the movie that Valve shows only at the first one, through Steam's own folder for replaced movies.
 - Our Proton build runs every x86 game, also one with a Linux version. `steam-preload` makes it Steam's default with a priority above Valve's choices for single games. Another version can be chosen per game. Android games, the ARM64 versions of Factorio and RimWorld, and ARM64 programs from outside of Steam run without it. Steam installs the runtime from Valve that it needs with the first game.
 - The gamepad reports its buttons by position. `steam-preload` tells Steam that they carry Nintendo's letters, so the right button selects and Steam shows the printed letters.
+- The motion sensors are off. `/etc/novax-gyro` with `INPUTPLUMBER_FASTRPC=1` in it turns them on: InputPlumber reads them, and `novax-sensors` serves the audio DSP the files it needs for that.
 - Variable refresh is Steam's own switch in the performance menu. The prepared Steam configuration turns it on. Steam's refresh rate slider at 60 Hz pauses it for a fixed rate.
 - Frame generation is a switch next to it, per game. gamescope searches the motion between two finished frames with the GPU's block matching, draws the one between them and shows the game's own half a frame time later. The frame limit and the overlay count both. `steam-preload` adds the switch to Steam's interface in memory.
 - The session writes `FD_LOW_PRIORITY=1` to a file that Steam's launcher passes to games. Our Mesa then puts their work on a GPU ring that Steam's menus preempt.
@@ -238,7 +239,7 @@ Assemble, compress and check the image.
 - [ ] Display at 120 and 60 Hz, brightness, touch, no white flash at start and wake
 - [ ] Variable refresh follows the frame rate of a game, Steam's switch turns it off and on, and the refresh rate slider holds 60 Hz and brings it back at 120
 - [ ] Frame generation doubles the frame rate of a game that has GPU time left, its switch keeps a value per game, the frame limit holds the doubled rate, the overlay shows it, and the log shows even frame times and no late frames
-- [ ] Buttons including the two on the back, sticks, triggers, rumble, gyro, stick LEDs
+- [ ] Buttons including the two on the back, sticks, triggers, rumble, stick LEDs, and the gyro with `/etc/novax-gyro`
 - [ ] Speakers, headphones, internal and headset microphone
 - [ ] Wi-Fi with full throughput with power saving on and off, Bluetooth, USB, DisplayPort picture and sound
 - [ ] GPU acceleration on Turnip and hardware video decoding
