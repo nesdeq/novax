@@ -34,10 +34,16 @@ touch "$steam/config/SteamAppData.vdf"
 # With this file Steam's switch for its ARM64 client is on, and this always starts that client
 touch "$steam/.steam-enable-steamrtarm64-client"
 
-# Every start plays the movie that Valve shows only at the first one. A movie picked in Steam's settings comes first
-movie=$steam/config/uioverrides/movies/steam_os_startup.webm
-mkdir -p "${movie%/*}"
-[[ -e $movie ]] || ln -sfn ../../../steamui/movies/steam_os_family_startup.webm "$movie"
+# Every start plays the movie that Valve shows only at the first one, until another is picked in Steam's settings
+movies=$steam/config/uioverrides/movies
+mkdir -p "$movies"
+ln -sfn ../../../steamui/movies/steam_os_family_startup.webm "$movies/SteamOS-long.webm"
+# Under this name the movie replaces Steam's default, and the settings show the default as picked
+find "$movies" -name steam_os_startup.webm -lname '*/steam_os_family_startup.webm' -delete
+config=$steam/config/config.vdf
+if [[ -e $config ]] && ! grep -q '"StartupMovie"' "$config"; then
+	sed -i '/^{/a \	"Customization"\n\t{\n\t\t"StartupMovie"\n\t\t{\n\t\t\t"MovieID"\t\t"0"\n\t\t\t"LocalPath"\t\t"/uioverrides/movies/SteamOS-long.webm"\n\t\t}\n\t}' "$config"
+fi
 
 # Games load Steam's overlay from bin64/../steamrtarm64, so bin64 has to lead to an existing directory
 ln -sfn ../.local/share/Steam/steamrtarm64 "$HOME/.steam/bin64"
