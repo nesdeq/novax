@@ -1,4 +1,4 @@
-/* Corrects what Steam's ARM client believes about the device, makes novax Proton its default, and gives it a switch for frame generation. */
+/* Corrects what Steam's ARM client believes about the device, also inside games, makes novax Proton its default, and gives it a switch for frame generation. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 struct cpu {
@@ -149,12 +150,16 @@ __attribute__((constructor)) static void reserve_tools(void)
 		original(tools);
 }
 
-static int correct_client(struct dl_phdr_info *module, size_t size, void *done)
+static int is_module(const struct dl_phdr_info *module, const char *end)
 {
-	static const char client[] = "/steamrtarm64/steamclient.so";
 	size_t length = strlen(module->dlpi_name);
 
-	if (length < sizeof(client) || strcmp(module->dlpi_name + length - (sizeof(client) - 1), client))
+	return length > strlen(end) && !strcmp(module->dlpi_name + length - strlen(end), end);
+}
+
+static int correct_client(struct dl_phdr_info *module, size_t size, void *done)
+{
+	if (!is_module(module, "/steamrtarm64/steamclient.so"))
 		return 0;
 	*(int *)done = 1;
 	for (int i = 0; i < module->dlpi_phnum; i++) {
@@ -200,6 +205,66 @@ struct cpu *_Z17GetCPUInformationv(void)
 		dl_iterate_phdr(correct_client, &done);
 	pthread_mutex_unlock(&lock);
 	return cpu;
+}
+
+/* A row in Steam's table of button pictures */
+struct picture {
+	uint64_t origin;
+	const char *family, *button;
+	uint64_t style;
+};
+
+static void swap(struct picture *row)
+{
+	const char *button = row[0].button;
+
+	row[0].button = row[1].button;
+	row[1].button = button;
+}
+
+/* Games that ask Steam for button pictures get those of a Steam Deck, whose A, B, X and Y are where this device has B, A, Y and X */
+static int correct_pictures(struct dl_phdr_info *module, size_t size, void *done)
+{
+	if (!is_module(module, "/linuxarm64/steamclient.so"))
+		return 0;
+	*(int *)done = 1;
+	for (int i = 0; i < module->dlpi_phnum; i++) {
+		const ElfW(Phdr) *segment = &module->dlpi_phdr[i];
+		uint64_t *words = (uint64_t *)(module->dlpi_addr + segment->p_vaddr);
+
+		if (segment->p_type != PT_GNU_RELRO)
+			continue;
+		for (size_t j = 0; (j * sizeof(*words)) + 4 * sizeof(struct picture) <= segment->p_memsz; j++) {
+			struct picture *row = (struct picture *)&words[j];
+			void *start = (void *)((uintptr_t)row & -sysconf(_SC_PAGESIZE));
+			size_t length = (char *)(row + 4) - (char *)start;
+
+			/* k_EInputActionOrigin_SteamDeck_A, _B, _X and _Y */
+			if (row[0].origin != 333 || row[1].origin != 334 || row[2].origin != 335 || row[3].origin != 336 ||
+			    strcmp(row[0].button, "button_a") || strcmp(row[1].button, "button_b") || strcmp(row[2].button, "button_x") ||
+			    strcmp(row[3].button, "button_y") || mprotect(start, length, PROT_READ | PROT_WRITE))
+				continue;
+			swap(&row[0]);
+			swap(&row[2]);
+			mprotect(start, length, PROT_READ);
+			return 1;
+		}
+	}
+	return 1;
+}
+
+/* Steam's client library calls this once while a game loads it */
+int uname(struct utsname *system)
+{
+	static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+	static int done;
+	int (*original)(struct utsname *) = (int (*)(struct utsname *)) dlsym(RTLD_NEXT, "uname");
+
+	pthread_mutex_lock(&lock);
+	if (!done)
+		dl_iterate_phdr(correct_pictures, &done);
+	pthread_mutex_unlock(&lock);
+	return original(system);
 }
 
 static const char *last(const char *text, const char *end, const char *wanted)
