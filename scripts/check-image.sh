@@ -139,6 +139,7 @@ done
 chroot "$system" env LD_PRELOAD=/usr/lib64/libsteam-preload.so \
     bash -c 'for file in "$0"/steamui/chunk~*.js; do (exec -a steamwebhelper openssl enc -in "$file"); done' "$steam" |
     grep --fixed-strings 'label:`Frame Generation`' >/dev/null || fail "Steam's interface has no switch for frame generation"
+[[ $(chroot "$system" nightjar --version) == Nightjar\ * ]] || fail "Nightjar does not start"
 [[ ! -s $system/etc/machine-id ]] || fail "machine ID"
 keys=$(find "$system" -name 'ssh_host_*_key' -o -name authorized_keys -o -name loginusers.vdf)
 [[ ! $keys ]] || fail "keys or logins: $keys"

@@ -14,6 +14,7 @@ media-libs/libsdl3 -wayland
 # Only libpulse uses it, and only to play files.
 media-libs/libsndfile minimal
 media-libs/mesa -llvm
+media-video/ffmpeg -X -bzip2 -dav1d -fontconfig -gnutls -gpl -libass -soc -truetype -xml -zlib vaapi
 media-video/pipewire -X -gstreamer bluetooth pipewire-alsa sound-server
 net-firewall/nftables json
 net-misc/networkmanager -bluetooth -modemmanager -ppp tools wifi

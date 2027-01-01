@@ -5,6 +5,7 @@ app-misc/evtest
 games-util/game-device-udev-rules
 games-util/inputplumber
 games-util/mangohud
+games-util/nightjar
 games-util/steam-preload
 gui-wm/gamescope
 media-libs/libpulse

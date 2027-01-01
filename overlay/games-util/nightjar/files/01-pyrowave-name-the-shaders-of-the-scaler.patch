@@ -1,0 +1,42 @@
+Two different structures are called PyroWave::Shaders, which C++ forbids and link-time optimization rejects.
+
+--- a/pyrowave_c.cpp
++++ b/pyrowave_c.cpp
+@@ -916,7 +916,7 @@
+ 	}
+ 
+ 	ResourceLayout layout;
+-	Shaders<> shaders(info->device->device, layout, 0);
++	ScalerShaders<> shaders(info->device->device, layout, 0);
+ 	enc->scaler.set_program(shaders.scaler);
+ 
+ 	*encoder = enc;
+
+--- a/shaders/slangmosh_scaler.hpp
++++ b/shaders/slangmosh_scaler.hpp
+@@ -11,13 +11,13 @@
+ namespace PyroWave
+ {
+ template <typename Program = Vulkan::Program *, typename Shader = Vulkan::Shader *>
+-struct Shaders
++struct ScalerShaders
+ {
+ 	Program scaler = {};
+-	Shaders() = default;
++	ScalerShaders() = default;
+ 
+ 	template <typename Device, typename Layout, typename Resolver>
+-	Shaders(Device &device, Layout &layout, const Resolver &resolver);
++	ScalerShaders(Device &device, Layout &layout, const Resolver &resolver);
+ };
+ }
+ #endif
+@@ -560,7 +560,7 @@
+ 
+ template <typename Program, typename Shader>
+ template <typename Device, typename Layout, typename Resolver>
+-Shaders<Program, Shader>::Shaders(Device &device, Layout &layout, const Resolver &resolver)
++ScalerShaders<Program, Shader>::ScalerShaders(Device &device, Layout &layout, const Resolver &resolver)
+ {
+ 	(void)resolver;
+ 	layout.unserialize(reflection_bank + 0, 348);

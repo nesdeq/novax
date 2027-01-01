@@ -172,6 +172,7 @@ Mesa (Turnip Vulkan, Freedreno OpenGL), gamescope, PipeWire, InputPlumber, Mango
 - Frame generation is a switch next to it, per game. gamescope searches the motion between two finished frames with the GPU's block matching, draws the one between them and shows the game's own half a frame time later. The frame limit and the overlay count both. `steam-preload` adds the switch to Steam's interface in memory.
 - The session writes `FD_LOW_PRIORITY=1` to a file that Steam's launcher passes to games. Our Mesa then puts their work on a GPU ring that Steam's menus preempt.
 - Steam moves the mouse through X11. Xwayland forwards that to gamescope with libei.
+- Nightjar streams games from a PC. Steam's start script enters it once into each account's list of programs from outside of Steam, before the client reads that list, and puts its pictures next to it. Nothing in Steam is changed for it, so it does not depend on the version of the client. FFmpeg is built with only the three decoders it uses, on top of the same VA-API driver as Steam's own streaming.
 - `uv` installs Python versions into the user's home directory. The image has no Python of its own.
 - SDL 2, SDL 3 and PulseAudio's client library are installed for native games from outside of Steam. SDL 2 is the version that runs on SDL 3.
 - Android games run in Lepton, which Steam installs. The system adds what Lepton expects from it:

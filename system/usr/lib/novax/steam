@@ -45,6 +45,29 @@ if [[ -e $config ]] && ! grep -q '"StartupMovie"' "$config"; then
 	sed -i '/^{/a \	"Customization"\n\t{\n\t\t"StartupMovie"\n\t\t{\n\t\t\t"MovieID"\t\t"0"\n\t\t\t"LocalPath"\t\t"/uioverrides/movies/SteamOS-long.webm"\n\t\t}\n\t}' "$config"
 fi
 
+# Every account gets Nightjar into its library once, so it stays away when it is removed there
+for account in "$steam"/userdata/[1-9]*/config; do
+	[[ -d $account && ! -e $account/novax-nightjar ]] || continue
+	# Steam's list of programs from outside of its store, which it only reads at its start
+	shortcuts=$account/shortcuts.vdf
+	[[ -s $shortcuts ]] || printf '\0shortcuts\0\b\b' >"$shortcuts"
+	if ! grep -qaF '"/usr/bin/nightjar"' "$shortcuts"; then
+		[[ $(tail -c 2 "$shortcuts") == $'\b\b' ]] || continue
+		count=$(LC_ALL=C grep -aoP '\x02appid\x00' "$shortcuts" | wc -l || true)
+		{
+			head -c -2 "$shortcuts"
+			# The pictures have the number of the entry, 2320054909, in their names
+			printf '\0%s\0\2appid\0}:I\x8a\1AppName\0Nightjar\0\1Exe\0"/usr/bin/nightjar"\0\1StartDir\0"/usr/bin/"\0' "$count"
+			printf '\1icon\0/usr/share/icons/hicolor/256x256/apps/io.github.ramazankara.nightjar.png\0'
+			printf '\2AllowDesktopConfig\0\1\0\0\0\2AllowOverlay\0\1\0\0\0\0tags\0\b\b\b\b'
+		} >"$shortcuts.new"
+		mv "$shortcuts.new" "$shortcuts"
+		mkdir -p "$account/grid"
+		cp --no-clobber /usr/share/novax/nightjar/* "$account/grid"
+	fi
+	touch "$account/novax-nightjar"
+done
+
 # Games load Steam's overlay from bin64/../steamrtarm64, so bin64 has to lead to an existing directory
 ln -sfn ../.local/share/Steam/steamrtarm64 "$HOME/.steam/bin64"
 
