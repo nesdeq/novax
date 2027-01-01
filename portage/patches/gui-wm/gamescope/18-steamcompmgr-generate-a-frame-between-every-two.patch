@@ -877,7 +877,7 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
  static bool hold_done_commit( CommitDoneEntry_t &entry, steamcompmgr_win_t *w, const commit_t &commit, uint64_t now )
  {
  	const uint64_t predicted = predicted_present_time( commit );
-@@ -8951,20 +8982,118 @@
+@@ -8951,20 +8982,119 @@
  	if ( first )
  		present_timing_log.debugf( "hold commit %lu until %lu, next scanout %lu", entry.commitID, target, predicted );
  
@@ -972,13 +972,12 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 +		return GeneratedState::Shown;
 +	}
 +
-+	if ( std::any_of( listCommitsDone.begin(), listCommitsDone.end(), [&]( const auto &done ) { return done.commitID == commit.ulGeneratedID; } ) )
-+		return GeneratedState::Pending;
-+
 +	const uint64_t ulDeadline = commit.present_time + (*generated)->ulGeneratedLead;
-+	if ( now < ulDeadline )
++	const bool bFinished = std::any_of( listCommitsDone.begin(), listCommitsDone.end(), [&]( const auto &done ) { return done.commitID == commit.ulGeneratedID; } );
++	// Finished after the deadline is late as well, showing it would push back the app's own frame.
++	if ( ( bFinished ? (*generated)->present_time : now ) < ulDeadline )
 +	{
-+		if ( !s_PredictedRefreshGrid )
++		if ( !bFinished && !s_PredictedRefreshGrid )
 +			schedule_vrr_wake( ulDeadline );
 +		return GeneratedState::Pending;
 +	}
@@ -987,6 +986,8 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 +	commit.presentation_feedbacks = std::move( (*generated)->presentation_feedbacks );
 +	commit.present_timing = std::exchange( (*generated)->present_timing, {} );
 +	commit.ulGeneratedID = 0;
++	// The app's frame before this one may not have been shown yet.
++	entry.fifo = true;
 +	w->commit_queue.erase( generated );
 +	return GeneratedState::Absent;
 +}
@@ -1002,7 +1003,7 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
  	if ( hold_done_commit( entry, w, **selected, now ) )
  		return gamescope::CommitQueue::SelectionResult::Blocked;
  
-@@ -8986,6 +9115,14 @@
+@@ -8986,6 +9116,14 @@
  		entry.route->last_expected_refresh_grid = s_PredictedRefreshGrid;
  	}
  
@@ -1017,7 +1018,7 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
  	// Window just got a new available commit, determine if that's worth a repaint
  
  	// If this is a forwarded vr plane, repaint
-@@ -9055,16 +9192,24 @@
+@@ -9055,16 +9193,24 @@
  		w->outdatedInteractiveFocus = false;
  	}
  
@@ -1046,7 +1047,7 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
  	// commits that were not ready to be presented based on their display timing.
  	static std::vector< CommitDoneEntry_t > commits_before_their_time;
  	commits_before_their_time.clear();
-@@ -9078,30 +9223,28 @@
+@@ -9078,30 +9224,28 @@
  	uint64_t now = get_time_in_nanos();
  
  	// very fast loop yes
@@ -1090,7 +1091,7 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
  		const auto result = handle_done_commit( entry_win, entry, now );
  		if ( result == gamescope::CommitQueue::SelectionResult::Blocked )
  			commits_before_their_time.push_back( entry );
-@@ -9109,58 +9252,31 @@
+@@ -9109,58 +9253,31 @@
  			fifo_win_seqs.insert(entry.winSeq);
  	}
  
@@ -1167,7 +1168,7 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
  }
  
  gamescope::ConVar<bool> cv_mangoapp_use_output_timing{ "mangoapp_use_output_timing", true };
-@@ -9325,8 +9441,123 @@
+@@ -9325,8 +9442,125 @@
  	imageFlags.bTransferDst = true;
  	imageFlags.bFlippable = !GetBackend()->UsesModifiers() || GetBackend()->SupportsFormat( pLike->drmFormat() );
  	return GetPooledImage( w->overrideBlitImages, w->uNextOverrideBlitImage, pLike->width(), pLike->height(), pLike->drmFormat(), imageFlags, "override blit" );
@@ -1212,7 +1213,7 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 +	const uint64_t ulInterval = commit.present_time - (*previous)->present_time;
 +	// A limited app gets its next image half a turn earlier after a frame without a generated one, so the gap after that is longer.
 +	const uint64_t ulLongestInterval = std::max( 2 * 1'000'000'000ul / k_nMinGeneratedFPS, window_refresh_cycle( w ) * 3 / 2 );
-+	// One refresh late is fine.
++	// One refresh late is fine, but not on average.
 +	if ( ulInterval > ulLongestInterval + g_SteamCompMgrAppRefreshCycle )
 +	{
 +		w->ulFrameInterval = 0;
@@ -1220,6 +1221,8 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
 +	}
 +	// Weight 1/8 for the newest, as for TCP round trips (RFC 6298).
 +	w->ulFrameInterval = w->ulFrameInterval ? ( w->ulFrameInterval * 7 + ulInterval ) / 8 : ulInterval;
++	if ( w->ulFrameInterval > ulLongestInterval )
++		return;
 +
 +	gamescope::Rc<CVulkanTexture> pBefore = (*previous)->vulkanTex;
 +	gamescope::Rc<CVulkanTexture> pAfter = commit.vulkanTex;
@@ -1291,7 +1294,7 @@ diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
  static std::optional<VulkanTimelinePoint_t> GetBufferWait( PooledImage_t &image, const std::shared_ptr<gamescope::CAcquireTimelinePoint> &pAcquirePoint, struct wlr_buffer *pBuffer )
  {
  	if ( pAcquirePoint )
-@@ -11654,6 +11885,10 @@
+@@ -11654,6 +11888,10 @@
  
  					g_SteamCompMgrLimitedAppRefreshCycle = g_SteamCompMgrAppRefreshCycle * nVblankDivisor;
  				}
