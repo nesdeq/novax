@@ -45,6 +45,13 @@ if [[ -e $config ]] && ! grep -q '"StartupMovie"' "$config"; then
 	sed -i '/^{/a \	"Customization"\n\t{\n\t\t"StartupMovie"\n\t\t{\n\t\t\t"MovieID"\t\t"0"\n\t\t\t"LocalPath"\t\t"/uioverrides/movies/SteamOS-long.webm"\n\t\t}\n\t}' "$config"
 fi
 
+# Steam compiles every shader that any player has used before a game starts, and shows the switch for it only on a desktop
+if [[ -e $config ]] && ! grep -q '"DisableShaderCache"' "$config"; then
+	grep -q '"ShaderCacheManager"' "$config" ||
+		sed -i '/^\t\t\t"Steam"$/{n;s/$/\n\t\t\t\t"ShaderCacheManager"\n\t\t\t\t{\n\t\t\t\t}/}' "$config"
+	sed -i '/^\t\t\t\t"ShaderCacheManager"$/{n;s/$/\n\t\t\t\t\t"DisableShaderCache"\t\t"1"/}' "$config"
+fi
+
 # Every account gets Nightjar into its library once, so it stays away when it is removed there
 for account in "$steam"/userdata/[1-9]*/config; do
 	[[ -d $account && ! -e $account/novax-nightjar ]] || continue

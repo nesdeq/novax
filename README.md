@@ -81,6 +81,7 @@ In Steam's performance menu:
 Everything else:
 
 - **Proton:** every x86 game uses novax Proton, even one with a Linux version, so Steam downloads the Windows version instead. Android games use Valve's Lepton, and ARM64 programs you add yourself run without either. A single game can get another version under Properties > Compatibility.
+- **Shader pre-caching:** off, so no game makes you wait for "Processing Vulkan shaders". Something new on the screen may stutter the first time instead.
 - **Streaming from your PC:** [Nightjar](https://github.com/RamazanKara/nightjar) is in your library from the second start on. It works with Rubylight, Sunshine, Apollo and other Moonlight hosts, and decodes on the Nova's video hardware. Remove it from the library if you don't need it, it won't come back.
 - **SSH and `sudo`:** `ssh deck@<IP address>`, password `deck`. Please change it, under Settings > Developer > Change User Password. root cannot log in.
 - **USB drives:** Settings > Storage formats them. Drives with a file system are mounted when plugged in.
